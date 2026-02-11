@@ -1,0 +1,13 @@
+{
+  "name": "@daemon/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "dependencies": {
+    "@daemon/shared": "workspace:*",
+    "@daemon/db": "workspace:*",
+    "@daemon/skill-reminders": "workspace:*",
+    "hono": "^4.7.0"
+  }
+}

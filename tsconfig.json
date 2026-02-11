@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "esModuleInterop": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "outDir": "dist",
+    "declaration": true,
+    "resolveJsonModule": true,
+    "paths": {
+      "@daemon/shared": ["./packages/shared/src/index.ts"],
+      "@daemon/shared/*": ["./packages/shared/src/*"],
+      "@daemon/db": ["./packages/db/src/index.ts"],
+      "@daemon/db/*": ["./packages/db/src/*"],
+      "@daemon/memory-service": ["./services/memory-service/src/index.ts"],
+      "@daemon/memory-service/*": ["./services/memory-service/src/*"],
+      "@daemon/agent-runtime": ["./services/agent-runtime/src/index.ts"],
+      "@daemon/agent-runtime/*": ["./services/agent-runtime/src/*"],
+      "@daemon/gateway": ["./services/gateway/src/index.ts"],
+      "@daemon/gateway/*": ["./services/gateway/src/*"],
+      "@daemon/skill-fitness": ["./skills/fitness/src/index.ts"],
+      "@daemon/skill-fitness/*": ["./skills/fitness/src/*"],
+      "@daemon/skill-learning": ["./skills/learning/src/index.ts"],
+      "@daemon/skill-learning/*": ["./skills/learning/src/*"],
+      "@daemon/skill-reminders": ["./skills/reminders/src/index.ts"],
+      "@daemon/skill-reminders/*": ["./skills/reminders/src/*"],
+      "@daemon/skill-notes": ["./skills/notes/src/index.ts"],
+      "@daemon/skill-notes/*": ["./skills/notes/src/*"],
+      "@daemon/skill-habits": ["./skills/habits/src/index.ts"],
+      "@daemon/skill-habits/*": ["./skills/habits/src/*"]
+    }
+  },
+  "include": ["packages/*/src/**/*", "services/*/src/**/*", "skills/*/src/**/*"]
+}

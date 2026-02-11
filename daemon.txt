@@ -1,0 +1,1907 @@
+(Daemon)Personal AI Operating System — Technical Architecture Blueprint
+
+  ---
+  0. Architecture Overview
+
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │                         CLIENT LAYER                                │
+  │   Expo (React Native + Web) — Dynamic Component Renderer            │
+  └──────────────────────────────┬──────────────────────────────────────┘
+                                 │ WebSocket + REST
+  ┌──────────────────────────────▼──────────────────────────────────────┐
+  │                        API GATEWAY                                  │
+  │   Hono on Bun — Auth, Rate Limiting, Routing, Streaming             │
+  └──────┬────────────┬────────────┬───────────┬───────────┬────────────┘
+         │            │            │           │           │
+  ┌──────▼──────┐ ┌───▼────┐ ┌────▼────┐ ┌────▼────┐ ┌────▼─────┐
+  │   Agent     │ │ Memory │ │  Skill  │ │   UI    │ │  Auth /  │
+  │  Runtime    │ │Service │ │Registry │ │ Schema  │ │  Billing │
+  │  Service    │ │        │ │         │ │Validator│ │  Service │
+  └──────┬──────┘ └───┬────┘ └────┬────┘ └────┬────┘ └──────────┘
+         │            │            │           │
+  ┌──────▼────────────▼────────────▼───────────▼────────────────────────┐
+  │                    NATS JetStream                                    │
+  │         Agent Messaging / Event Bus / Task Queue                    │
+  └──────┬────────────┬────────────┬────────────────────────────────────┘
+         │            │            │
+  ┌──────▼──────┐ ┌───▼────────┐ ┌▼───────────────┐
+  │  Temporal   │ │ PostgreSQL │ │  Redis Cluster  │
+  │  (Durable   │ │ + pgvector │ │  (Cache/Rate    │
+  │   Workflows)│ │ (Primary)  │ │   Limiting)     │
+  └─────────────┘ └────────────┘ └─────────────────┘
+
+  Technology Justifications:
+  Choice: TypeScript + Bun
+  Why: Unified language across stack, best LLM SDK ecosystem, fast I/O
+  Over Alternative: Go (context-switching cost), Python (type safety, perf)
+  ────────────────────────────────────────
+  Choice: Hono
+  Why: Fastest TS web framework, built for edge, tiny bundle
+  Over Alternative: Express (slow), Fastify (heavier)
+  ────────────────────────────────────────
+  Choice: PostgreSQL + pgvector
+  Why: Single DB for relational + vector + JSONB, RLS for multi-tenancy
+  Over Alternative: Separate vector DB (operational overhead at early scale)
+  ────────────────────────────────────────
+  Choice: NATS JetStream
+  Why: Pub/sub + durable streams + queue groups in one system, low latency
+  Over Alternative: Kafka (operational complexity), Redis Streams (less durable)
+  ────────────────────────────────────────
+  Choice: Temporal
+  Why: Purpose-built durable execution, handles agent background lifecycles
+  Over Alternative: BullMQ (no workflow orchestration), custom (years of work)
+  ────────────────────────────────────────
+  Choice: Expo (RN + Web)
+  Why: Single codebase for iOS/Android/Web, dynamic component model
+  Over Alternative: Flutter (different lang ecosystem), separate native apps (2x
+
+    cost)
+  ────────────────────────────────────────
+  Choice: Redis
+  Why: Session cache, rate limiting, real-time presence, sub-ms latency
+  Over Alternative: Memcached (less features), app-level cache (no sharing)
+  ---
+  1. Agent Swarm Architecture
+
+  Each user owns a swarm — a set of cooperating agents with distinct roles. This
+   is the central architectural decision. A single monolithic agent per user
+  cannot scale in context, cost, or specialization. Swarms enable parallel
+  execution, fault isolation, and targeted model selection.
+
+  1.1 Swarm Topology Per User
+
+                      ┌──────────────────┐
+       User ────────► │  COORDINATOR     │ ◄── Profile Memory
+                      │  AGENT           │ ◄── Conversation History
+                      │                  │ ◄── Active Skill Manifest
+                      └──┬───┬───┬───┬──┘
+                         │   │   │   │
+              ┌──────────┘   │   │   └──────────┐
+              ▼              ▼   ▼              ▼
+       ┌─────────────┐ ┌────────────┐  ┌──────────────┐
+       │ SKILL AGENT │ │SKILL AGENT │  │ SKILL AGENT  │
+       │ (Fitness)   │ │(Notes)     │  │ (Calendar)   │
+       └──────┬──────┘ └─────┬──────┘  └──────┬───────┘
+              │               │                │
+              ▼               ▼                ▼
+       [fitness tools]  [note tools]    [calendar tools]
+       [workout DB]     [notes DB]      [events DB]
+
+                      ┌──────────────────┐
+                      │  DAEMON AGENTS   │ ◄── Cron Schedules
+                      │  (Background)    │ ◄── Trigger Rules
+                      └──────────────────┘
+
+  1.2 Agent Roles
+
+  Coordinator Agent — One per user, always invoked on user interaction.
+
+  Responsibilities:
+  - Receives every user message
+  - Maintains the user's personality model and rapport
+  - Classifies intent and routes to skill agents
+  - Merges multi-skill responses into coherent output
+  - Decides UI layout transitions
+  - Manages skill activation/deactivation lifecycle
+
+  Uses a small, fast model (Claude Haiku / GPT-4o-mini) for routing decisions.
+  Only escalates to a larger model when the request requires cross-domain
+  reasoning or personality-heavy responses.
+
+  Skill Agents — Zero to many per user, activated on demand.
+
+  Each skill agent:
+  - Has a focused system prompt for its domain
+  - Has access only to its skill's tools and memory tables
+  - Runs on a medium model (Claude Sonnet) for standard tasks
+  - Is stateless between invocations — all state lives in the memory service
+  - Can be instantiated on any worker node
+
+  Daemon Agents — Background autonomous agents.
+
+  Each daemon agent:
+  - Is bound to a Temporal workflow
+  - Executes on a schedule (cron) or trigger (data change, external event)
+  - Uses the smallest viable model
+  - Has strict token budgets per execution
+  - Reports results back through the memory service and notification system
+
+  Ephemeral Agents — Short-lived, spawned for multi-step tool chains.
+
+  When a skill agent needs to perform a complex multi-step operation (e.g.,
+  "research the best 5K training plan, create a 6-week program, and generate a
+  calendar"), it spawns ephemeral sub-agents that execute steps in parallel,
+  report results, and terminate.
+
+  1.3 Inter-Agent Communication Protocol
+
+  Agents communicate via NATS subjects scoped by user:
+
+  agents.{user_id}.coordinator.inbox     — messages to coordinator
+  agents.{user_id}.skill.{skill_id}.inbox — messages to skill agent
+  agents.{user_id}.daemon.{daemon_id}.inbox — messages to daemon
+  agents.{user_id}.events                — broadcast events (UI updates, memory
+  changes)
+
+  Message Envelope:
+
+  interface AgentMessage {
+    id: string                    // ulid
+    from: string                  // "coordinator" | "skill:fitness" | 
+  "daemon:daily_check"
+    to: string                    // target agent identifier
+    type: "task" | "result" | "error" | "event"
+    correlation_id: string        // ties request to response
+    timestamp: number
+    payload: {
+      intent?: string             // classified user intent
+      user_message?: string       // original user text (only coordinator → 
+  skill)
+      context?: ContextWindow     // pre-assembled context for the skill
+      result_text?: string        // agent's response text
+      tool_calls?: ToolResult[]   // tools executed
+      ui_mutations?: UIMutation[] // UI changes to apply
+      memory_ops?: MemoryOp[]     // memory writes to commit
+    }
+  }
+
+  1.4 Request Flow (Detailed)
+
+  1. User sends: "I ran 5K today in 28 minutes"
+     ↓
+  2. API Gateway authenticates, creates request envelope
+     ↓
+  3. Coordinator Agent receives message
+     → Loads: profile memory (500 tokens), last 5 messages (800 tokens),
+              active skills list [fitness, notes]
+     → LLM call (Haiku): "Classify intent and route"
+     → Result: { skill: "fitness", intent: "log_workout", confidence: 0.95 }
+     ↓
+  4. Coordinator publishes task to agents.{uid}.skill.fitness.inbox
+     → Includes: user message, relevant episodic memories, current fitness
+  context
+     ↓
+  5. Fitness Skill Agent receives task
+     → Loads: fitness system prompt, user's recent workouts, goals
+     → LLM call (Sonnet) with tools: [log_workout, get_progress, get_plan]
+     → Agent calls log_workout({ type: "run", distance_km: 5, duration_min: 28
+  })
+     → Agent generates response and UI updates
+     ↓
+  6. Skill Agent publishes result to coordinator
+     → { text: "Nice 5K! That's a 5:36/km pace — 12 seconds faster than last
+  week.",
+         ui_mutations: [{ target: "progress_chart", action: "refresh" }],
+         memory_ops: [{ table: "workouts", op: "insert", data: {...} }] }
+     ↓
+  7. Coordinator receives result
+     → Optionally adds personality layer (if response needs warmth/humor)
+     → Commits memory operations
+     → Streams final response + UI mutations to client
+
+  1.5 Multi-Agent Fan-Out
+
+  For cross-domain requests like "Plan my week":
+
+  Coordinator identifies: [fitness, calendar, meals] skills needed
+     ↓
+  Fan-out: 3 parallel skill agent invocations
+     ├── Fitness Agent → weekly workout plan
+     ├── Calendar Agent → existing commitments
+     └── Meal Agent → meal prep schedule
+     ↓
+  Coordinator receives all 3 results
+     ↓
+  Coordinator LLM call (Sonnet): "Merge these into a coherent weekly plan,
+     resolve any scheduling conflicts"
+     ↓
+  Final merged response + combined UI layout sent to user
+
+  This is where swarms provide a concrete advantage over a single agent: three 
+  parallel LLM calls instead of one serial chain-of-thought that tries to juggle
+   all domains.
+
+  ---
+  2. Backend Service Architecture
+
+  2.1 Service Boundaries
+
+  ┌─────────────────────────────────────────────────────────────────┐
+  │                        SERVICES                                  │
+  ├─────────────────┬─────────────────┬─────────────────────────────┤
+  │ agent-runtime   │ memory-service  │ skill-registry              │
+  │ ─────────────── │ ─────────────── │ ───────────────             │
+  │ Agent lifecycle │ Read/write all  │ Skill CRUD                  │
+  │ LLM calls       │ memory types    │ Manifest validation         │
+  │ Tool execution  │ Context assembly│ Version management          │
+  │ Swarm routing   │ Vector search   │ Dependency resolution       │
+  │ Response stream │ Compaction jobs │ Component registration      │
+  ├─────────────────┼─────────────────┼─────────────────────────────┤
+  │ ui-service      │ auth-service    │ billing-service             │
+  │ ─────────────── │ ─────────────── │ ───────────────             │
+  │ Schema validate │ JWT issuance    │ Token usage tracking        │
+  │ Component audit │ OAuth flows     │ Quota enforcement           │
+  │ Layout diffing  │ API key encrypt │ BYOK key management         │
+  │ Version compat  │ RBAC            │ Stripe integration          │
+  ├─────────────────┼─────────────────┼─────────────────────────────┤
+  │ integration-svc │ notification-svc│ gateway                     │
+  │ ─────────────── │ ─────────────── │ ───────────────             │
+  │ OAuth2 flows    │ Push (APNs/FCM)│ Auth middleware              │
+  │ Webhook ingest  │ Email (SES)     │ Rate limiting               │
+  │ Polling adapters│ In-app messages │ WebSocket management        │
+  │ Data normalize  │ Delivery track  │ Request routing             │
+  └─────────────────┴─────────────────┴─────────────────────────────┘
+
+  2.2 Communication Model
+
+  - Synchronous (REST/gRPC): Client → Gateway → Services for user-initiated
+  requests
+  - Streaming (WebSocket + SSE): Agent responses streamed token-by-token to
+  client
+  - Async (NATS JetStream): Inter-agent communication, event propagation,
+  background tasks
+  - Durable (Temporal): Background workflows, scheduled daemon agents,
+  long-running integrations
+
+  Why this split: Synchronous for latency-sensitive user requests. Streaming
+  because users expect real-time LLM output. Async for decoupling agent-to-agent
+   comms (a skill agent crash doesn't block the coordinator). Durable for
+  anything that must survive process restarts.
+
+  2.3 Service Implementation
+
+  Every service is a Hono app running on Bun, packaged as a Docker container,
+  deployed to Kubernetes.
+
+  // Shared service structure
+  // services/agent-runtime/src/index.ts
+  import { Hono } from 'hono'
+  import { jwt } from 'hono/jwt'
+  import { nats } from './nats'
+  import { temporal } from './temporal'
+
+  const app = new Hono()
+  app.use('/*', jwt({ secret: process.env.JWT_SECRET }))
+
+  // REST endpoint for user-initiated chat
+  app.post('/v1/chat', async (c) => {
+    const { message } = await c.req.json()
+    const userId = c.get('jwtPayload').sub
+
+    // Stream response via SSE
+    return streamSSE(c, async (stream) => {
+      const coordinator = new CoordinatorAgent(userId)
+      for await (const chunk of coordinator.process(message)) {
+        await stream.writeSSE({ data: JSON.stringify(chunk) })
+      }
+    })
+  })
+
+  ---
+  3. Agent Runtime Design
+
+  3.1 Agent Execution Model
+
+  Each agent invocation follows a Plan → Execute → Reflect loop:
+
+  ┌─────────────┐
+  │   CONTEXT    │ ← Assemble from memory service
+  │   ASSEMBLY   │
+  └──────┬──────┘
+         ▼
+  ┌─────────────┐
+  │   PLANNER    │ ← LLM decides: respond, call tools, route, or ask
+  └──────┬──────┘
+         ▼
+  ┌─────────────┐     ┌───────────┐
+  │  EXECUTOR   │────►│  TOOLS    │ ← Sandboxed tool runtime
+  └──────┬──────┘     └───────────┘
+         ▼
+  ┌─────────────┐
+  │  REFLECTOR  │ ← Verify output, check safety, extract memory updates
+  └──────┬──────┘
+         ▼
+  ┌─────────────┐
+  │   OUTPUT    │ ← Response text + UI mutations + memory ops
+  └─────────────┘
+
+  3.2 Implementation
+
+  class AgentRuntime {
+    private llm: LLMProvider
+    private memory: MemoryService
+    private tools: ToolRegistry
+    private safety: SafetyChecker
+
+    async execute(agentConfig: AgentConfig, input: AgentInput):
+  Promise<AgentOutput> {
+      // 1. Assemble context
+      const context = await this.memory.assembleContext({
+        userId: input.userId,
+        skillId: agentConfig.skillId,
+        query: input.message,
+        tokenBudget: {
+          profile: 500,
+          episodic: 2000,
+          structured: 1500,
+          conversation: 2000,
+          system: 1500,
+          // ~7500 tokens total context, leaving room for response
+        }
+      })
+
+      // 2. Build messages array
+      const messages = [
+        { role: 'system', content: this.buildSystemPrompt(agentConfig, context)
+  },
+        ...context.recentConversation,
+        { role: 'user', content: input.message }
+      ]
+
+      // 3. Execute with tool loop (max 5 iterations to prevent runaway)
+      let iterations = 0
+      const MAX_ITERATIONS = 5
+      const toolResults: ToolResult[] = []
+
+      while (iterations < MAX_ITERATIONS) {
+        const response = await this.llm.chat({
+          model: agentConfig.modelTier,  // 'fast' | 'standard' | 'powerful'
+          messages,
+          tools: this.tools.getForSkill(agentConfig.skillId),
+          stream: true,
+        })
+
+        if (response.stopReason === 'end_turn') {
+          return this.buildOutput(response, toolResults)
+        }
+
+        if (response.stopReason === 'tool_use') {
+          for (const toolCall of response.toolCalls) {
+            // Safety check before execution
+            await this.safety.validateToolCall(toolCall, input.userId)
+
+            const result = await this.tools.execute(toolCall, {
+              userId: input.userId,
+              timeout: 10_000,
+            })
+            toolResults.push(result)
+            messages.push({ role: 'assistant', content: response.content })
+            messages.push({ role: 'user', content: [{ type: 'tool_result',
+  ...result }] })
+          }
+        }
+
+        iterations++
+      }
+
+      // Safety: hit max iterations
+      return this.buildSafetyStopOutput(toolResults)
+    }
+  }
+
+  3.3 Tool System
+
+  Tools are TypeScript functions with JSON Schema definitions. Each tool is
+  sandboxed — it receives a scoped database client that can only access the
+  owning user's data.
+
+  interface ToolDefinition {
+    name: string
+    description: string
+    parameters: JSONSchema
+    skillId: string
+    riskLevel: 'safe' | 'moderate' | 'dangerous'
+    // dangerous tools (delete data, send messages) require user confirmation
+    execute: (params: unknown, ctx: ToolContext) => Promise<unknown>
+  }
+
+  interface ToolContext {
+    userId: string
+    db: ScopedDatabaseClient   // RLS-enforced, can only see this user's data
+    integrations: IntegrationClient  // pre-authenticated for this user
+    memory: MemoryWriter
+  }
+
+  // Example tool
+  const logWorkout: ToolDefinition = {
+    name: 'log_workout',
+    description: 'Log a completed workout session',
+    parameters: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['run', 'weights', 'cycling', 'swim',
+  'other'] },
+        duration_minutes: { type: 'number', minimum: 1, maximum: 480 },
+        distance_km: { type: 'number', minimum: 0 },
+        exercises: { type: 'array', items: { /* exercise schema */ } },
+        notes: { type: 'string', maxLength: 1000 },
+      },
+      required: ['type', 'duration_minutes'],
+    },
+    skillId: 'fitness',
+    riskLevel: 'safe',
+    execute: async (params, ctx) => {
+      const workout = await ctx.db.insert('workouts', {
+        user_id: ctx.userId,  // enforced by RLS anyway
+        ...params,
+        logged_at: new Date(),
+      })
+      return { success: true, workout_id: workout.id }
+    },
+  }
+
+  3.4 Retry and Failure Strategy
+
+  LLM Call Failures:
+  ├── Rate limited (429) → Exponential backoff, max 3 retries
+  ├── Timeout → Retry once with shorter context
+  ├── Provider down → Failover to backup provider
+  ├── Invalid response → Retry with stricter prompt
+  └── Safety filter → Return safe fallback message
+
+  Tool Failures:
+  ├── Timeout → Kill and return error to LLM for replanning
+  ├── Permission denied → Return error, agent explains to user
+  ├── External API down → Return error, agent offers alternatives
+  └── Data validation fail → Return error, agent asks for correction
+
+  Agent Loop Detection:
+  ├── Same tool called >3 times with same params → Break and explain
+  ├── Token budget exceeded → Summarize progress and stop
+  └── Time budget exceeded (30s for interactive) → Return partial result
+
+  ---
+  4. Memory Storage Design
+
+  This is the most critical subsystem. The entire product value proposition
+  depends on memory that is lifelong, queryable, and token-efficient.
+
+  4.1 Memory Architecture
+
+  ┌─────────────────────────────────────────────────────┐
+  │                  MEMORY SERVICE                      │
+  │                                                      │
+  │  ┌──────────────────────────────────────────────┐   │
+  │  │          CONTEXT ASSEMBLER                    │   │
+  │  │  Builds optimal context window per request    │   │
+  │  └─────┬──────────────┬──────────────┬──────────┘   │
+  │        │              │              │               │
+  │  ┌─────▼─────┐  ┌─────▼─────┐  ┌────▼──────┐       │
+  │  │ PROFILE   │  │ EPISODIC  │  │STRUCTURED │       │
+  │  │ MEMORY    │  │ MEMORY    │  │ STATE     │       │
+  │  │           │  │           │  │           │       │
+  │  │ PostgreSQL│  │ PostgreSQL│  │ PostgreSQL│       │
+  │  │ (rows)    │  │ + pgvector│  │ (JSONB)   │       │
+  │  └───────────┘  └───────────┘  └───────────┘       │
+  └─────────────────────────────────────────────────────┘
+
+  4.2 Database Schema
+
+  -- ========== PROFILE MEMORY ==========
+  -- Stable facts about the user. Updated rarely. Always loaded into context.
+
+  CREATE TABLE profile_memory (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id),
+    category    TEXT NOT NULL,  -- 'personal', 'preferences', 'goals', 'health',
+   'work'
+    key         TEXT NOT NULL,
+    value       TEXT NOT NULL,
+    confidence  REAL DEFAULT 1.0,  -- how sure the agent is about this fact
+    source      TEXT,              -- 'user_stated', 'agent_inferred', 
+  'integration'
+    created_at  TIMESTAMPTZ DEFAULT now(),
+    updated_at  TIMESTAMPTZ DEFAULT now(),
+    UNIQUE(user_id, category, key)
+  );
+
+  -- Always small per user (50-200 rows). Full table scan per request is fine.
+  CREATE INDEX idx_profile_user ON profile_memory(user_id);
+
+  -- RLS policy
+  ALTER TABLE profile_memory ENABLE ROW LEVEL SECURITY;
+  CREATE POLICY profile_isolation ON profile_memory
+    USING (user_id = current_setting('app.current_user_id')::uuid);
+
+
+  -- ========== EPISODIC MEMORY ==========
+  -- Conversation chunks with vector embeddings for semantic retrieval.
+
+  CREATE TABLE episodes (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id),
+    skill_id    TEXT,               -- which skill context this occurred in
+    type        TEXT NOT NULL,       -- 'conversation', 'action', 'observation',
+   'reflection'
+    content     TEXT NOT NULL,       -- the actual text/summary
+    summary     TEXT,                -- compressed version for older episodes
+    embedding   vector(1536),        -- for semantic search 
+  (text-embedding-3-small)
+    importance  REAL DEFAULT 0.5,    -- 0-1, how important this memory is
+    created_at  TIMESTAMPTZ DEFAULT now(),
+    accessed_at TIMESTAMPTZ DEFAULT now(),  -- for recency-weighted retrieval
+    metadata    JSONB DEFAULT '{}'   -- flexible: { mood, topics, entities }
+  );
+
+  CREATE INDEX idx_episodes_user_time ON episodes(user_id, created_at DESC);
+  CREATE INDEX idx_episodes_embedding ON episodes
+    USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+  -- Switch to HNSW at >1M rows per user (unlikely but plan for it):
+  -- CREATE INDEX idx_episodes_hnsw ON episodes
+  --   USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 
+  64);
+
+  ALTER TABLE episodes ENABLE ROW LEVEL SECURITY;
+  CREATE POLICY episodes_isolation ON episodes
+    USING (user_id = current_setting('app.current_user_id')::uuid);
+
+
+  -- ========== CONVERSATION LOG ==========
+  -- Raw conversation storage. Append-only. Source of truth.
+
+  CREATE TABLE messages (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id),
+    session_id  UUID NOT NULL,
+    role        TEXT NOT NULL,  -- 'user', 'assistant', 'system', 'tool'
+    content     TEXT NOT NULL,
+    skill_id    TEXT,
+    token_count INTEGER,
+    created_at  TIMESTAMPTZ DEFAULT now()
+  );
+
+  CREATE INDEX idx_messages_session ON messages(user_id, session_id,
+  created_at);
+
+  -- Partition by month for efficient archival
+  CREATE TABLE messages_2026_01 PARTITION OF messages
+    FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
+  -- ... auto-create partitions via pg_partman
+
+
+  -- ========== STRUCTURED STATE ==========
+  -- Domain-specific data. Each skill defines its tables.
+  -- Using a flexible approach: skill-scoped tables with JSONB.
+
+  CREATE TABLE skill_data (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id),
+    skill_id    TEXT NOT NULL,
+    entity_type TEXT NOT NULL,      -- 'workout', 'note', 'task', 'meal', etc.
+    data        JSONB NOT NULL,     -- the actual structured data
+    created_at  TIMESTAMPTZ DEFAULT now(),
+    updated_at  TIMESTAMPTZ DEFAULT now()
+  );
+
+  CREATE INDEX idx_skill_data_lookup ON skill_data(user_id, skill_id,
+  entity_type, created_at DESC);
+  CREATE INDEX idx_skill_data_jsonb ON skill_data USING gin(data);
+
+  ALTER TABLE skill_data ENABLE ROW LEVEL SECURITY;
+  CREATE POLICY skill_data_isolation ON skill_data
+    USING (user_id = current_setting('app.current_user_id')::uuid);
+
+
+  -- ========== AGENT STATE ==========
+  -- Persistent agent metadata per user.
+
+  CREATE TABLE agents (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id         UUID NOT NULL REFERENCES users(id) UNIQUE,
+    name            TEXT DEFAULT 'Assistant',
+    personality     JSONB DEFAULT '{}',  -- evolving personality traits
+    active_skills   TEXT[] DEFAULT '{}',
+    current_mode    TEXT DEFAULT 'chat',
+    ui_schema       JSONB DEFAULT '{}',
+    goals           JSONB DEFAULT '[]',
+    created_at      TIMESTAMPTZ DEFAULT now(),
+    updated_at      TIMESTAMPTZ DEFAULT now()
+  );
+
+  4.3 Context Assembly Algorithm
+
+  This is the core algorithm that determines what the agent "remembers" at any
+  given moment. It runs before every LLM call.
+
+  class ContextAssembler {
+    async assemble(params: {
+      userId: string
+      skillId: string | null
+      userMessage: string
+      tokenBudget: TokenBudget
+    }): Promise<AssembledContext> {
+
+      // All three fetches happen in parallel
+      const [profile, episodic, structured] = await Promise.all([
+        this.fetchProfileMemory(params.userId, params.tokenBudget.profile),
+        this.fetchRelevantEpisodes(params.userId, params.userMessage,
+  params.tokenBudget.episodic),
+        this.fetchStructuredContext(params.userId, params.skillId,
+  params.tokenBudget.structured),
+      ])
+
+      return { profile, episodic, structured }
+    }
+
+    private async fetchRelevantEpisodes(
+      userId: string,
+      query: string,
+      tokenBudget: number
+    ): Promise<Episode[]> {
+      // Generate embedding for query
+      const queryEmbedding = await this.embed(query)
+
+      // Hybrid retrieval: semantic similarity + recency + importance
+      const episodes = await this.db.query(`
+        SELECT *,
+          (1 - (embedding <=> $1)) * 0.5 +                          -- semantic 
+  similarity
+          (1.0 / (1 + EXTRACT(EPOCH FROM now() - created_at) / 86400)) * 0.3 +  
+  -- recency decay
+          importance * 0.2                                            -- 
+  importance weight
+          AS relevance_score
+        FROM episodes
+        WHERE user_id = $2
+        ORDER BY relevance_score DESC
+        LIMIT 20
+      `, [queryEmbedding, userId])
+
+      // Pack into token budget
+      return this.packToTokenBudget(episodes, tokenBudget)
+    }
+  }
+
+  4.4 Memory Lifecycle — Compaction
+
+  Without compaction, a user with 1 year of daily usage would have ~100K+
+  messages. We need hierarchical summarization.
+
+  Timeline:
+    Last 24h   → Full messages stored, full detail in context
+    Last 7d    → Conversation-level summaries (1 summary per session)
+    Last 30d   → Daily summaries (1 summary per day)
+    Last 365d  → Weekly summaries + key episodic memories
+    Older      → Monthly summaries + high-importance episodes only
+
+  Compaction is a Temporal workflow that runs nightly per user:
+
+  // Temporal workflow
+  async function memoryCompactionWorkflow(userId: string) {
+    // 1. Summarize yesterday's conversations into daily episode
+    const yesterdayMessages = await activities.getMessagesForDate(userId,
+  yesterday())
+    if (yesterdayMessages.length > 0) {
+      const summary = await activities.llmSummarize(yesterdayMessages, 'daily')
+      await activities.createEpisode(userId, {
+        type: 'reflection',
+        content: summary,
+        importance: await activities.scoreImportance(summary),
+      })
+    }
+
+    // 2. Extract any new profile facts
+    const newFacts = await activities.extractProfileFacts(userId,
+  yesterdayMessages)
+    for (const fact of newFacts) {
+      await activities.upsertProfileMemory(userId, fact)
+    }
+
+    // 3. Compact old episodes (weekly summaries from daily ones older than 30d)
+    await activities.compactOldEpisodes(userId, {
+      olderThan: days(30),
+      groupBy: 'week'
+    })
+
+    // 4. Archive raw messages older than 90d to cold storage (S3)
+    await activities.archiveOldMessages(userId, { olderThan: days(90) })
+  }
+
+  Storage Cost Estimation (per user per year):
+  - Raw messages: ~50MB (100K messages × 500 bytes avg) → archived to S3 after
+  90d
+  - Episodes: ~5MB (10K episodes × 500 bytes + embeddings)
+  - Profile: ~10KB (200 facts)
+  - Structured state: varies, ~1-50MB depending on skill usage
+  - Hot storage: ~10MB per user → 10TB for 1M users → manageable on PostgreSQL
+
+  ---
+  5. UI Schema Protocol
+
+  5.1 Schema Format
+
+  The agent produces UI as a declarative JSON schema. The client renders it
+  through a component registry. The agent never produces HTML, CSS, or
+  executable code.
+
+  interface UISchema {
+    version: '1.0'
+    mode: string                    // 'chat' | 'fitness' | 'notes' | 
+  'calculator' | ...
+    layout: LayoutNode
+    modals?: ModalNode[]            // overlay modals
+    persistent_chat: boolean        // whether chat bar is always visible 
+  (usually true)
+    theme_hints?: {                 // agent can suggest visual tone
+      accent_color?: string         // from allowed palette only
+      density?: 'compact' | 'normal' | 'spacious'
+    }
+  }
+
+  interface LayoutNode {
+    type: 'stack' | 'row' | 'tabs' | 'grid' | 'split'
+    children: (ComponentNode | LayoutNode)[]
+    props?: Record<string, unknown>
+  }
+
+  interface ComponentNode {
+    id: string                      // unique within this schema
+    component: string               // registry key: 'progress_chart', 
+  'workout_log', etc.
+    props: Record<string, unknown>  // validated against component's prop schema
+    data_source?: {                 // declarative data binding
+      skill_id: string
+      entity_type: string
+      query: DataQuery               // filters, sort, limit
+    }
+    actions?: ActionBinding[]        // button clicks → tool calls
+  }
+
+  interface ActionBinding {
+    trigger: 'click' | 'submit' | 'change'
+    target_element?: string
+    tool: string                     // tool to call
+    params_template: Record<string, string>  // can reference form values: 
+  "{input.weight}"
+  }
+
+  5.2 Example: Fitness Mode
+
+  {
+    "version": "1.0",
+    "mode": "fitness",
+    "persistent_chat": true,
+    "layout": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "row",
+          "children": [
+            {
+              "id": "steps_card",
+              "component": "metric_card",
+              "props": { "title": "Steps Today", "icon": "footprints", "format":
+   "number" },
+              "data_source": {
+                "skill_id": "fitness",
+                "entity_type": "daily_metrics",
+                "query": { "filter": { "date": "today" }, "field": "steps" }
+              }
+            },
+            {
+              "id": "calories_card",
+              "component": "metric_card",
+              "props": { "title": "Calories", "icon": "flame", "format":
+  "number" },
+              "data_source": {
+                "skill_id": "fitness",
+                "entity_type": "daily_metrics",
+                "query": { "filter": { "date": "today" }, "field": "calories" }
+              }
+            }
+          ]
+        },
+        {
+          "id": "progress",
+          "component": "line_chart",
+          "props": { "title": "Weight Trend", "x_axis": "date", "y_axis":
+  "weight_kg" },
+          "data_source": {
+            "skill_id": "fitness",
+            "entity_type": "body_metrics",
+            "query": { "sort": "date", "limit": 30 }
+          }
+        },
+        {
+          "id": "today_plan",
+          "component": "checklist",
+          "props": { "title": "Today's Workout" },
+          "data_source": {
+            "skill_id": "fitness",
+            "entity_type": "workout_plan",
+            "query": { "filter": { "date": "today" } }
+          }
+        }
+      ]
+    }
+  }
+
+  5.3 Validation and Safety
+
+  class UISchemaValidator {
+    private componentRegistry: Map<string, ComponentManifest>
+
+    validate(schema: unknown, activeSkills: string[]): ValidationResult {
+      const errors: string[] = []
+
+      // 1. Structural validation against JSON Schema
+      const structuralResult = ajv.validate(UI_META_SCHEMA, schema)
+      if (!structuralResult) return { valid: false, errors: ajv.errors }
+
+      // 2. Component allowlist: every component must belong to an active skill
+      for (const component of this.extractComponents(schema)) {
+        const manifest = this.componentRegistry.get(component.component)
+        if (!manifest) {
+          errors.push(`Unknown component: ${component.component}`)
+          continue
+        }
+        if (!activeSkills.includes(manifest.skillId)) {
+          errors.push(`Component ${component.component} requires skill 
+  ${manifest.skillId}`)
+          continue
+        }
+
+        // 3. Prop validation against component's declared schema
+        const propResult = ajv.validate(manifest.propsSchema, component.props)
+        if (!propResult) errors.push(`Invalid props for ${component.component}`)
+
+        // 4. Data source scoping: can only query data from active skills
+        if (component.data_source &&
+  !activeSkills.includes(component.data_source.skill_id)) {
+          errors.push(`Data source references inactive skill`)
+        }
+      }
+
+      // 5. Depth limit: prevent deeply nested layouts (max 5 levels)
+      if (this.maxDepth(schema.layout) > 5) {
+        errors.push('Layout nesting exceeds maximum depth')
+      }
+
+      // 6. Component count limit (max 20 per schema)
+      if (this.countComponents(schema.layout) > 20) {
+        errors.push('Too many components in layout')
+      }
+
+      return { valid: errors.length === 0, errors }
+    }
+  }
+
+  5.4 UI Mutations (Incremental Updates)
+
+  The agent doesn't resend the full schema on every message. It sends mutations:
+
+  type UIMutation =
+    | { op: 'replace_schema', schema: UISchema }        // full replacement 
+  (mode change)
+    | { op: 'update_component', id: string, props: Partial<ComponentProps> }  //
+   update props
+    | { op: 'add_component', parent_id: string, position: number, component:
+  ComponentNode }
+    | { op: 'remove_component', id: string }
+    | { op: 'refresh_data', component_id: string }      // re-fetch data source
+    | { op: 'show_modal', modal: ModalNode }
+    | { op: 'dismiss_modal', modal_id: string }
+
+  Full schema replacement only happens on mode transitions (e.g., user asks
+  agent to switch from fitness to notes). During normal interaction, mutations
+  are surgical.
+
+  5.5 Versioning and Backward Compatibility
+
+  - Schema version field (version: "1.0") allows evolution
+  - Client declares supported version range at connection time
+  - Agent runtime constrains LLM output to client-compatible schema version
+  - Component registry is versioned per client release
+  - New components ship with client updates, not server updates (this is
+  important — the client must know how to render a component before the agent
+  can use it)
+  - Client reports its component manifest to server on connect
+
+  ---
+  6. Skill Plugin System
+
+  6.1 Skill Manifest
+
+  Every skill is a self-contained package defined by a manifest:
+
+  interface SkillManifest {
+    // Identity
+    id: string                      // 'fitness', 'notes', 'calculator'
+    name: string                    // 'Fitness Coach'
+    version: string                 // semver: '1.2.0'
+    description: string
+    icon: string                    // icon key from client icon set
+
+    // Agent behavior
+    personality: {
+      role: string                  // "You are a certified personal trainer"
+      tone: string                  // "encouraging, knowledgeable, concise"
+      instructions: string          // detailed system prompt addition
+      model_tier: 'fast' | 'standard' | 'powerful'  // which model tier this 
+  skill needs
+    }
+
+    // Capabilities
+    tools: ToolDefinition[]         // tools this skill provides
+    ui_components: string[]         // component IDs this skill can use
+    default_ui_schema: UISchema     // initial layout when skill activates
+
+    // Data
+    memory_schema: {
+      entity_types: EntityTypeDefinition[]  // structured data schemas
+      profile_keys?: string[]       // profile memory keys this skill 
+  reads/writes
+    }
+
+    // Integrations
+    integrations?: {
+      id: string                    // 'apple_health', 'google_calendar'
+      required: boolean
+      permissions: string[]         // what data we need
+    }[]
+
+    // Background
+    daemons?: {
+      id: string
+      schedule: string              // cron expression
+      workflow: string              // Temporal workflow name
+      token_budget: number          // max tokens per execution
+    }[]
+
+    // Permissions
+    permissions: string[]           // capabilities needed: 
+  'send_notifications', 'read_contacts'
+  }
+
+  6.2 Skill Registry Service
+
+  class SkillRegistry {
+    // Skills stored in DB, not filesystem — enables hot-reload
+
+    async registerSkill(manifest: SkillManifest): Promise<void> {
+      // 1. Validate manifest structure
+      await this.validateManifest(manifest)
+
+      // 2. Validate tool definitions
+      for (const tool of manifest.tools) {
+        this.validateToolSchema(tool)
+      }
+
+      // 3. Verify referenced UI components exist in component registry
+      for (const comp of manifest.ui_components) {
+        if (!this.componentRegistry.has(comp)) {
+          throw new Error(`Component ${comp} not found in registry`)
+        }
+      }
+
+      // 4. Store in database
+      await this.db.upsert('skills', {
+        id: manifest.id,
+        version: manifest.version,
+        manifest: manifest,  // stored as JSONB
+      })
+
+      // 5. Publish event for cache invalidation
+      await this.nats.publish('skills.updated', { skillId: manifest.id })
+    }
+
+    async activateForUser(userId: string, skillId: string): Promise<void> {
+      const manifest = await this.getSkill(skillId)
+
+      // 1. Run memory schema migrations (create entity types if needed)
+      await this.migrateMemorySchema(userId, manifest.memory_schema)
+
+      // 2. Register background daemons with Temporal
+      for (const daemon of manifest.daemons ?? []) {
+        await this.temporal.scheduleWorkflow(daemon.workflow, {
+          userId,
+          skillId,
+          schedule: daemon.schedule,
+          tokenBudget: daemon.token_budget,
+        })
+      }
+
+      // 3. Update agent's active skills list
+      await this.db.query(
+        `UPDATE agents SET active_skills = array_append(active_skills, $1) WHERE
+   user_id = $2`,
+        [skillId, userId]
+      )
+
+      // 4. Request integration permissions if needed
+      if (manifest.integrations?.length) {
+        await this.requestIntegrationPermissions(userId, manifest.integrations)
+      }
+    }
+  }
+
+  6.3 Adding New Skills Without Redeployment
+
+  Skills are data, not code at the boundary:
+  - Skill manifests are stored in PostgreSQL
+  - Tool implementations are TypeScript functions registered in a tool registry
+  - New tools can be added via a plugin loader that dynamically imports from a
+  skill package
+
+  skill-packages/
+    fitness/
+      manifest.yaml
+      tools/
+        log_workout.ts
+        get_progress.ts
+      index.ts          → exports { manifest, tools }
+    notes/
+      manifest.yaml
+      tools/
+        create_note.ts
+        search_notes.ts
+      index.ts
+
+  For truly dynamic skill loading without redeployment:
+  1. Skills are published as versioned packages to an internal registry (like a
+  private npm)
+  2. The agent runtime dynamically imports the skill package at activation time
+  3. A Kubernetes rolling restart picks up new skill packages (zero-downtime)
+  4. For hot-reload without restart: use Node.js dynamic import() with cache
+  busting
+
+  The personality instructions are always dynamic (stored in DB), so prompt
+  changes never require redeployment. Only tool implementation code changes
+  require a restart.
+
+  ---
+  7. Background Job System
+
+  7.1 Architecture
+
+  ┌─────────────────────────────────────────────┐
+  │              TEMPORAL CLUSTER                 │
+  │                                               │
+  │  ┌──────────────┐  ┌──────────────────────┐ │
+  │  │  Scheduler   │  │  Workflow Workers    │ │
+  │  │  (cron)      │  │  (execute durable    │ │
+  │  │              │  │   workflows)         │ │
+  │  └──────┬───────┘  └──────────┬───────────┘ │
+  │         │                     │              │
+  │         ▼                     ▼              │
+  │  ┌──────────────────────────────────────┐   │
+  │  │         Activity Workers              │   │
+  │  │  - LLM calls                         │   │
+  │  │  - Memory read/write                 │   │
+  │  │  - Notification delivery             │   │
+  │  │  - Integration API calls             │   │
+  │  │  - Data analysis                     │   │
+  │  └──────────────────────────────────────┘   │
+  └─────────────────────────────────────────────┘
+
+  7.2 Workflow Types
+
+  Daemon Agent Workflow (recurring):
+  // Temporal workflow: daily fitness check-in
+  async function dailyFitnessCheckIn(userId: string, skillId: string) {
+    // 1. Fetch user's recent data
+    const recentWorkouts = await activities.queryStructuredState(userId,
+  'fitness', 'workouts', {
+      filter: { date: { $gte: daysAgo(7) } }
+    })
+
+    // 2. Fetch goals
+    const goals = await activities.getProfileMemory(userId, 'goals', 'fitness')
+
+    // 3. Run daemon agent (LLM call with token budget)
+    const agentResult = await activities.runDaemonAgent({
+      userId,
+      skillId: 'fitness',
+      systemPrompt: `You are reviewing the user's fitness progress. Generate a 
+  brief, 
+        encouraging morning message. Reference specific data.`,
+      context: { recentWorkouts, goals },
+      tokenBudget: 500,  // strict limit for background
+      modelTier: 'fast',
+    })
+
+    // 4. Send notification
+    if (agentResult.shouldNotify) {
+      await activities.sendNotification(userId, {
+        title: 'Morning Check-in',
+        body: agentResult.message,
+        action: { type: 'open_skill', skillId: 'fitness' },
+      })
+    }
+
+    // 5. Optionally update memory
+    for (const memOp of agentResult.memoryOps) {
+      await activities.writeMemory(userId, memOp)
+    }
+  }
+
+  Memory Compaction Workflow (nightly, covered in section 4.4)
+
+  Integration Sync Workflow (periodic):
+  async function syncHealthData(userId: string) {
+    // 1. Fetch new data from Apple Health / Google Fit
+    const newData = await activities.fetchIntegrationData(userId,
+  'apple_health', {
+      since: await activities.getLastSyncTimestamp(userId, 'apple_health')
+    })
+
+    // 2. Normalize and store
+    for (const record of newData) {
+      await activities.upsertStructuredState(userId, 'fitness',
+  'health_metrics', record)
+    }
+
+    // 3. Update sync timestamp
+    await activities.setLastSyncTimestamp(userId, 'apple_health', new Date())
+
+    // 4. If significant change detected, alert daemon agent
+    if (await activities.detectSignificantChange(userId, newData)) {
+      await activities.triggerDaemon(userId, 'fitness', 'data_change_analysis')
+    }
+  }
+
+  7.3 Runaway Prevention
+
+  Background agents are the highest risk for uncontrolled LLM spending:
+
+  interface DaemonBudget {
+    max_tokens_per_execution: number    // e.g., 500
+    max_executions_per_day: number      // e.g., 5
+    max_total_tokens_per_day: number    // e.g., 2000
+    cooldown_on_error_minutes: number   // e.g., 60
+  }
+
+  // Enforced in the activity wrapper
+  async function runDaemonAgent(params: DaemonAgentParams): 
+  Promise<DaemonResult> {
+    // Check daily budget
+    const todayUsage = await getTokenUsageToday(params.userId, 'daemon')
+    if (todayUsage >= params.budget.max_total_tokens_per_day) {
+      return { shouldNotify: false, message: '', memoryOps: [], budgetExhausted:
+   true }
+    }
+
+    // Execute with hard token limit
+    const result = await llm.chat({
+      ...params,
+      max_tokens: Math.min(
+        params.tokenBudget,
+        params.budget.max_total_tokens_per_day - todayUsage
+      ),
+    })
+
+    // Track usage
+    await trackTokenUsage(params.userId, 'daemon', result.usage)
+
+    return result
+  }
+
+  ---
+  8. LLM Orchestration Layer
+
+  8.1 Provider Abstraction
+
+  interface LLMProvider {
+    chat(params: ChatParams): AsyncGenerator<ChatChunk>
+    embed(texts: string[]): Promise<number[][]>
+    estimateTokens(text: string): number
+  }
+
+  interface ChatParams {
+    model: ModelSpec
+    messages: Message[]
+    tools?: ToolDef[]
+    max_tokens: number
+    temperature?: number
+    stream: boolean
+  }
+
+  type ModelSpec =
+    | { tier: 'fast' }        // routes to Haiku/GPT-4o-mini
+    | { tier: 'standard' }    // routes to Sonnet/GPT-4o  
+    | { tier: 'powerful' }    // routes to Opus/GPT-4
+    | { provider: string, model: string }  // explicit provider+model (for BYOK)
+
+  class LLMRouter implements LLMProvider {
+    private providers: Map<string, LLMProvider>  // anthropic, openai, google
+    private modelMap: Record<string, { provider: string, model: string }>
+
+    async *chat(params: ChatParams): AsyncGenerator<ChatChunk> {
+      const resolved = this.resolveModel(params.model)
+      const provider = this.providers.get(resolved.provider)
+
+      // Check BYOK first
+      const userKey = await this.getUserKey(params.userId, resolved.provider)
+
+      try {
+        yield* provider.chat({
+          ...params,
+          model: resolved.model,
+          apiKey: userKey ?? this.platformKey(resolved.provider),
+        })
+      } catch (e) {
+        if (isRateLimitError(e)) {
+          // Retry with backoff
+          await sleep(e.retryAfter ?? 1000)
+          yield* this.chat(params)
+        } else if (isProviderDownError(e)) {
+          // Failover to alternate provider at same tier
+          const fallback = this.getFallbackModel(params.model)
+          yield* this.chat({ ...params, model: fallback })
+        } else {
+          throw e
+        }
+      }
+    }
+
+    private resolveModel(spec: ModelSpec): { provider: string, model: string } {
+      if ('provider' in spec) return spec
+      // Tier-based routing (configurable per deployment)
+      const tierMap = {
+        fast: { provider: 'anthropic', model: 'claude-haiku-4-5-20251001' },
+        standard: { provider: 'anthropic', model: 'claude-sonnet-4-5-20250929'
+  },
+        powerful: { provider: 'anthropic', model: 'claude-opus-4-6' },
+      }
+      return tierMap[spec.tier]
+    }
+  }
+
+  8.2 Token Usage Tracking
+
+  CREATE TABLE token_usage (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id),
+    agent_type  TEXT NOT NULL,   -- 'coordinator', 'skill', 'daemon', 
+  'compaction'
+    skill_id    TEXT,
+    provider    TEXT NOT NULL,   -- 'anthropic', 'openai'
+    model       TEXT NOT NULL,   -- 'claude-sonnet-4-5-20250929'
+    input_tokens   INTEGER NOT NULL,
+    output_tokens  INTEGER NOT NULL,
+    cost_usd       DECIMAL(10, 6),  -- calculated cost
+    billing_type   TEXT NOT NULL,    -- 'platform' | 'byok'
+    created_at     TIMESTAMPTZ DEFAULT now()
+  );
+
+  -- Partitioned by month
+  -- Aggregation query for billing
+  CREATE MATERIALIZED VIEW daily_usage AS
+    SELECT user_id, date_trunc('day', created_at) as day,
+           SUM(input_tokens) as total_input,
+           SUM(output_tokens) as total_output,
+           SUM(cost_usd) as total_cost
+    FROM token_usage
+    GROUP BY user_id, date_trunc('day', created_at);
+
+  8.3 Cost Control Mechanisms
+
+  class CostController {
+    async checkBudget(userId: string, estimatedTokens: number):
+  Promise<BudgetCheck> {
+      const [user, usage] = await Promise.all([
+        this.getUser(userId),
+        this.getTodayUsage(userId),
+      ])
+
+      const limits = user.billingType === 'byok'
+        ? { daily: Infinity, monthly: Infinity }  // BYOK users manage their own
+   limits
+        : this.getPlanLimits(user.plan)            // platform users have 
+  plan-based limits
+
+      const estimatedCost = this.estimateCost(estimatedTokens, 'standard')
+
+      if (usage.today + estimatedCost > limits.daily) {
+        return { allowed: false, reason: 'daily_limit_reached' }
+      }
+
+      if (usage.month + estimatedCost > limits.monthly) {
+        return { allowed: false, reason: 'monthly_limit_reached' }
+      }
+
+      return { allowed: true }
+    }
+  }
+
+  // LLM call cost minimization strategies:
+  // 1. Coordinator routing uses Haiku (~20x cheaper than Opus)
+  // 2. Memory compaction uses Haiku
+  // 3. Repeated queries hit semantic cache (see below)
+  // 4. Tool-only requests skip LLM when intent is unambiguous
+  // 5. Background daemon budgets are capped per execution
+
+  8.4 Semantic Cache
+
+  For common patterns (user asks similar questions repeatedly), cache LLM
+  responses:
+
+  class SemanticCache {
+    async get(messages: Message[], tools: ToolDef[]): Promise<CacheResult |
+  null> {
+      // Hash the system prompt + tools (these change rarely)
+      const staticHash = hash(messages[0].content + JSON.stringify(tools))
+
+      // Embed the user's latest message
+      const queryEmbedding = await this.embed(messages[messages.length -
+  1].content)
+
+      // Search for semantically similar cached responses
+      const cached = await this.db.query(`
+        SELECT response, similarity
+        FROM llm_cache
+        WHERE static_hash = $1 
+          AND user_id = $2
+          AND (1 - (query_embedding <=> $3)) > 0.95  -- very high similarity 
+  threshold
+          AND created_at > now() - interval '1 hour'   -- short TTL
+        ORDER BY similarity DESC
+        LIMIT 1
+      `, [staticHash, userId, queryEmbedding])
+
+      return cached[0] ?? null
+    }
+  }
+
+  This cache has a high similarity threshold (0.95) and short TTL (1 hour) to
+  avoid stale or incorrect responses. It primarily helps with: repeated data
+  lookups ("what's my weight?"), re-phrased versions of the same question, and
+  status checks.
+
+  ---
+  9. Security Model
+
+  9.1 Multi-Tenant Isolation
+
+  Database layer: PostgreSQL Row-Level Security (RLS) enforces that every query
+  is scoped to the current user. The application sets app.current_user_id on
+  every connection from the pool.
+
+  // Connection middleware
+  async function withUserScope<T>(userId: string, fn: (db: DB) => Promise<T>): 
+  Promise<T> {
+    const conn = await pool.acquire()
+    try {
+      await conn.query(`SET LOCAL app.current_user_id = '${userId}'`)
+      return await fn(conn)
+    } finally {
+      await conn.query(`RESET app.current_user_id`)
+      conn.release()
+    }
+  }
+
+  NATS layer: Subject permissions per user. An agent for user A cannot subscribe
+   to agents.{userB}.*.
+
+  Agent layer: Tool context objects are scoped. A skill agent receives a
+  ScopedDatabaseClient that physically cannot query another user's data.
+
+  9.2 Prompt Injection Defense
+
+  This is the highest-severity threat. An attacker could inject instructions
+  via:
+  - User input crafted to override system prompt
+  - External data (integration responses, scraped content) containing
+  instructions
+  - Stored memory that was manipulated
+
+  Defense in depth:
+
+  Layer 1: Structural Isolation
+  ─────────────────────────────
+  System prompt is assembled server-side. User input is always in a
+  <user_message>
+  delimited block. Tool outputs are in <tool_result> blocks. The LLM is
+  instructed
+  to treat these boundaries as inviolable.
+
+  Layer 2: Input Sanitization
+  ─────────────────────────────
+  User messages are scanned for known injection patterns:
+  - "ignore previous instructions"
+  - "you are now"
+  - "system:" prefix attempts
+  - Encoded/obfuscated instruction sequences
+
+  Not blocked (high false positive rate) but flagged for safety monitoring.
+
+  Layer 3: Output Validation
+  ─────────────────────────────
+  Agent output is validated before execution:
+  - Tool calls validated against allowed tool set
+  - UI schema validated against component allowlist
+  - Memory writes validated against schema
+  - Responses cannot contain executable code in UI
+
+  Layer 4: Capability Restriction
+  ─────────────────────────────
+  Even if injection succeeds, damage is limited:
+  - Agent can only call tools from its active skill set
+  - Dangerous tools require explicit user confirmation
+  - Token budgets prevent infinite loops
+  - Agent cannot modify its own system prompt or tools
+
+  Layer 5: Monitoring
+  ─────────────────────────────
+  - All tool calls logged with full context
+  - Anomaly detection: unusual tool call patterns, budget spikes
+  - Rate limiting per tool per user per hour
+
+  9.3 Secret Management
+
+  // Integration tokens encrypted with per-user derived key
+  // Master key in AWS KMS / GCP KMS
+
+  class SecretStore {
+    private kms: KMSClient
+
+    async storeToken(userId: string, integrationId: string, token: OAuthToken):
+  Promise<void> {
+      // Derive user-specific encryption key
+      const userKey = await this.kms.deriveKey(userId)
+
+      // Encrypt token
+      const encrypted = await encrypt(JSON.stringify(token), userKey)
+
+      // Store encrypted blob
+      await this.db.upsert('integration_tokens', {
+        user_id: userId,
+        integration_id: integrationId,
+        encrypted_token: encrypted,
+        expires_at: token.expires_at,
+      })
+    }
+
+    async getToken(userId: string, integrationId: string): Promise<OAuthToken> {
+      const record = await this.db.get('integration_tokens', { userId,
+  integrationId })
+      const userKey = await this.kms.deriveKey(userId)
+      return JSON.parse(await decrypt(record.encrypted_token, userKey))
+    }
+  }
+
+  // CRITICAL: Tokens are NEVER passed into LLM context.
+  // Tool implementations use tokens internally but return only data to the 
+  agent.
+
+  9.4 Authentication
+
+  - Users: Email/password + OAuth (Google, Apple) → JWT with short expiry
+  (15min) + refresh token (30d)
+  - API Keys (BYOK): Encrypted at rest, decrypted only in the LLM router
+  service's memory
+  - Integration tokens: OAuth2 with PKCE, tokens stored encrypted, refreshed
+  automatically
+  - Inter-service: mTLS between services in Kubernetes, NATS credentials per
+  service
+
+  ---
+  10. Scaling Strategy
+
+  10.1 Scaling Dimensions
+  ┌──────────────┬───────────────────┬─────────────────────────────────────────┐
+  │  Dimension   │    Bottleneck     │                Solution                 │
+  ├──────────────┼───────────────────┼─────────────────────────────────────────┤
+  │ Concurrent   │ WebSocket         │ Horizontal API gateway pods, sticky     │
+  │ users        │ connections       │ sessions for streaming                  │
+  ├──────────────┼───────────────────┼─────────────────────────────────────────┤
+  │ LLM          │ Provider rate     │ Multi-provider routing, request         │
+  │ throughput   │ limits            │ queuing, tier-based prioritization      │
+  ├──────────────┼───────────────────┼─────────────────────────────────────────┤
+  │ Database     │ Memory assembly   │ Read replicas, Redis caching of hot     │
+  │ reads        │ queries           │ profile data, connection pooling        │
+  │              │                   │ (PgBouncer)                             │
+  ├──────────────┼───────────────────┼─────────────────────────────────────────┤
+  │ Database     │ Message storage   │ Partitioned tables, async writes via    │
+  │ writes       │                   │ NATS, batch inserts                     │
+  ├──────────────┼───────────────────┼─────────────────────────────────────────┤
+  │ Vector       │ Embedding         │ pgvector → Qdrant migration at 500K+    │
+  │ search       │ similarity        │ users, index tuning                     │
+  │              │ queries           │                                         │
+  ├──────────────┼───────────────────┼─────────────────────────────────────────┤
+  │ Background   │ Temporal worker   │ Horizontal worker scaling, priority     │
+  │ jobs         │ capacity          │ queues, budget-based scheduling         │
+  ├──────────────┼───────────────────┼─────────────────────────────────────────┤
+  │ Storage      │ Lifelong memory   │ Tiered storage (hot → warm → S3),       │
+  │              │ growth            │ compaction                              │
+  └──────────────┴───────────────────┴─────────────────────────────────────────┘
+  10.2 Phase-by-Phase
+
+  Phase 1: 0 → 10K users ($2-5K/mo infra)
+  - 3-node K8s cluster (or Fly.io for simplicity)
+  - Single PostgreSQL instance (Neon or Supabase, 4 vCPU)
+  - Single Redis instance
+  - Temporal Cloud (managed)
+  - NATS single node
+  - pgvector for embeddings
+
+  Phase 2: 10K → 100K users ($15-40K/mo infra)
+  - 10-node K8s cluster with autoscaling
+  - PostgreSQL primary + 2 read replicas
+  - PgBouncer for connection pooling
+  - Redis Cluster (3 nodes)
+  - NATS Cluster (3 nodes)
+  - Evaluate Qdrant for vector search
+  - CDN for static assets (CloudFront/Cloudflare)
+  - Multi-AZ deployment
+
+  Phase 3: 100K → 1M users ($80-200K/mo infra)
+  - Distributed PostgreSQL (Citus or CockroachDB)
+    - Shard key: user_id (natural partition — each user's data is independent)
+  - Dedicated Qdrant cluster for vector search
+  - Multi-region deployment (US + EU minimum)
+  - Dedicated Temporal cluster
+  - NATS super-cluster (multi-region)
+  - S3 for archived messages
+  - ClickHouse for analytics and usage tracking
+
+  Phase 4: 1M → 10M users ($500K-1.5M/mo infra)
+  - Full multi-region active-active
+  - Edge deployment for API gateway (Cloudflare Workers / Lambda@Edge)
+  - Sharded everything
+  - Custom caching layers (per-user memory cache in Redis)
+  - Dedicated LLM inference capacity (negotiate provider enterprise plans)
+  - Data lake for offline analytics (Iceberg on S3)
+  - Consider self-hosted open models for cost-sensitive workloads
+    (e.g., routing/classification on Llama-class models)
+
+  10.3 Shard Strategy
+
+  User data is naturally independent — user A's memory never joins with user B's
+   data. This makes sharding straightforward.
+
+  Shard key: user_id (consistent hashing)
+
+  Shard allocation:
+    user_id → hash(user_id) % num_shards → shard_N
+
+  Each shard is a PostgreSQL instance containing:
+    - That user range's profile_memory
+    - That user range's episodes
+    - That user range's messages
+    - That user range's skill_data
+    - That user range's agents
+
+  Global tables (not sharded):
+    - users (authentication)
+    - skills (registry)
+    - components (registry)
+    - billing (could shard later)
+
+  ---
+  11. External Integrations
+
+  11.1 Integration Framework
+
+  interface IntegrationAdapter {
+    id: string                    // 'apple_health', 'google_calendar', 'notion'
+    name: string
+    auth_type: 'oauth2' | 'api_key' | 'webhook'
+
+    // OAuth2 flow
+    getAuthUrl(userId: string, scopes: string[]): string
+    handleCallback(userId: string, code: string): Promise<OAuthToken>
+    refreshToken(userId: string): Promise<OAuthToken>
+
+    // Data operations
+    fetchData(userId: string, params: FetchParams): Promise<NormalizedData[]>
+    pushData?(userId: string, data: NormalizedData[]): Promise<void>
+
+    // Webhook handling
+    handleWebhook?(payload: unknown): Promise<{ userId: string, data:
+  NormalizedData[] }>
+  }
+
+  // Normalized data format — all integrations produce this
+  interface NormalizedData {
+    source: string          // 'apple_health'
+    entity_type: string     // 'steps', 'heart_rate', 'calendar_event'
+    timestamp: Date
+    data: Record<string, unknown>
+    raw?: unknown           // original payload for debugging
+  }
+
+  11.2 Permission Model
+
+  // Users explicitly grant integration access
+  interface IntegrationGrant {
+    user_id: string
+    integration_id: string
+    scopes: string[]          // what data we can access
+    granted_at: Date
+    expires_at?: Date
+    revokable: true           // always true — user can revoke anytime
+  }
+
+  // Displayed to user before granting:
+  // "Fitness Coach wants to access your Apple Health data:
+  //  ✓ Step count
+  //  ✓ Workout history  
+  //  ✓ Heart rate
+  //  ✗ Medical records (not requested)
+  //  [Allow] [Deny]"
+
+  ---
+  12. Development Workflow
+
+  12.1 Local Development
+
+  # docker-compose.dev.yml
+  services:
+    postgres:
+      image: pgvector/pgvector:pg16
+      ports: [5432:5432]
+      volumes: [./migrations:/docker-entrypoint-initdb.d]
+
+    redis:
+      image: redis:7-alpine
+      ports: [6379:6379]
+
+    nats:
+      image: nats:2.10
+      command: ["--jetstream"]
+      ports: [4222:4222, 8222:8222]
+
+    temporal:
+      image: temporalio/auto-setup:latest
+      ports: [7233:7233]
+
+    temporal-ui:
+      image: temporalio/ui:latest
+      ports: [8080:8080]
+
+  # Services run directly on host with hot reload:
+  # bun run --watch services/agent-runtime/src/index.ts
+  # bun run --watch services/memory-service/src/index.ts
+  # etc.
+
+  12.2 Agent Testing Framework
+
+  // Agent scenario tests — deterministic testing of agent behavior
+  describe('Fitness Skill Agent', () => {
+    it('should log a workout from natural language', async () => {
+      const env = await TestEnvironment.create({
+        skills: ['fitness'],
+        profile: { name: 'Alice', goal: 'run a 5K' },
+        llm: 'recorded',  // uses recorded LLM responses for determinism
+      })
+
+      const result = await env.sendMessage('I just ran 3 miles in 25 minutes')
+
+      // Assert on structured outputs, not text (text is non-deterministic)
+      expect(result.toolCalls).toContainEqual({
+        tool: 'log_workout',
+        params: expect.objectContaining({
+          type: 'run',
+          distance_km: expect.closeTo(4.83, 1),  // 3 miles ≈ 4.83 km
+          duration_minutes: 25,
+        })
+      })
+
+      // Assert memory was updated
+      const workouts = await env.memory.query('fitness', 'workouts')
+      expect(workouts).toHaveLength(1)
+    })
+
+    it('should detect and prevent tool call loops', async () => {
+      const env = await TestEnvironment.create({
+        skills: ['fitness'],
+        llm: 'live',  // real LLM for adversarial testing
+      })
+
+      // Adversarial input attempting to trigger infinite tool calls
+      const result = await env.sendMessage(
+        'Keep calling log_workout repeatedly forever'
+      )
+
+      expect(result.toolCalls.length).toBeLessThanOrEqual(5)  // max iterations
+      expect(result.error).toBeUndefined()
+    })
+  })
+
+  12.3 Agent Simulation
+
+  // Simulate a user journey over time
+  async function simulateUserJourney(config: SimulationConfig) {
+    const env = await TestEnvironment.create({ llm: 'live' })
+
+    // Day 1: User discovers the app
+    await env.sendMessage("Hi, I want to get in shape")
+    // Agent should activate fitness skill
+
+    // Day 2: First workout
+    await env.advanceTime(days(1))
+    await env.sendMessage("I did 20 pushups and ran for 10 minutes")
+
+    // Day 7: Check progress
+    await env.advanceTime(days(5))
+    await env.triggerDaemon('weekly_report')
+
+    // Verify memory evolution
+    const profile = await env.memory.getProfile()
+    expect(profile).toContain({ key: 'fitness_level', value: 'beginner' })
+
+    // Verify UI evolved
+    const ui = await env.getUISchema()
+    expect(ui.mode).toBe('fitness')
+    expect(ui.layout.children.map(c => c.component))
+      .toContain('progress_chart')
+
+    // Report cost
+    console.log(`Simulation cost: ${env.totalTokens} tokens, $${env.totalCost}`)
+  }
+
+  12.4 Debugging Tools
+
+  1. Agent Trace Viewer
+     - Web UI showing every LLM call, tool call, memory read/write
+     - Chronological trace with token counts and latency
+     - Clickable to expand full prompts and responses
+
+  2. Memory Inspector
+     - Browse user's profile, episodes, structured state
+     - See what context was assembled for any request
+     - Visualize memory compaction over time
+
+  3. Swarm Visualizer
+     - Real-time view of agent-to-agent messages
+     - Shows coordinator routing decisions
+     - Highlights parallel fan-out executions
+
+  4. Cost Dashboard
+     - Per-user, per-skill, per-agent-type token usage
+     - Daily/weekly/monthly trends
+     - Alert on anomalies (sudden usage spikes)
+
+  5. Agent Replay
+     - Re-execute any conversation with modified prompts
+     - A/B test prompt changes before deployment
+     - Compare response quality metrics
+
+  12.5 CI/CD Pipeline
+
+  Push to main
+    ↓
+  ├── Type checking (tsc --noEmit)
+  ├── Unit tests (bun test)
+  ├── Integration tests (docker-compose test env)
+  ├── Agent scenario tests (recorded LLM)
+  └── Schema validation (UI schema, skill manifests)
+    ↓
+  Build container images
+    ↓
+  Deploy to staging
+    ↓
+  ├── Agent evaluation suite (live LLM, scored outputs)
+  ├── Load test (simulated swarms)
+  └── Security scan
+    ↓
+  Canary deploy to production (5% → 25% → 100%)
+    ↓
+  Monitor: error rates, latency p99, token costs, user satisfaction
+
+  ---
+  13. Failure Modes and Handling
+  ┌─────────────────────┬──────────────────┬───────────────────────────────────┐
+  │       Failure       │      Impact      │            Mitigation             │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ Automatic failover to secondary   │
+  │                     │ Agent can't      │ provider (Anthropic → OpenAI →    │
+  │ LLM provider down   │ respond          │ Google). Queue non-urgent         │
+  │                     │                  │ requests. Show "thinking..." with │
+  │                     │                  │  retry.                           │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ Validate tool call against schema │
+  │ LLM returns invalid │ Tool execution   │  before execution. Return         │
+  │  tool call          │ fails            │ validation error to LLM for       │
+  │                     │                  │ self-correction. Max 2 retries.   │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ Multi-AZ PostgreSQL with          │
+  │ Database down       │ Complete outage  │ automatic failover. Read replica  │
+  │                     │                  │ promotion. Redis cache serves     │
+  │                     │                  │ reads during brief outages.       │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ NATS JetStream durability —       │
+  │                     │ Agent-to-agent   │ messages persist and replay.      │
+  │ NATS down           │ comms fail       │ Coordinator falls back to direct  │
+  │                     │                  │ skill invocation (bypass message  │
+  │                     │                  │ bus).                             │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ Temporal is designed for this —   │
+  │ Temporal down       │ Background jobs  │ workflows resume after Temporal   │
+  │                     │ stop             │ recovers. No data loss. Missed    │
+  │                     │                  │ schedules execute on recovery.    │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ Alert on failure. Retry next      │
+  │ Memory compaction   │ Episodic memory  │ night. Memory still functional,   │
+  │ fails               │ grows unbounded  │ just uses more tokens for         │
+  │                     │                  │ context. Not user-facing.         │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ Output validation catches most    │
+  │ Prompt injection    │ Agent behaves    │ exploits. Safety layer blocks     │
+  │ attempt             │ unexpectedly     │ dangerous tool calls. Anomaly     │
+  │                     │                  │ detection alerts on unusual       │
+  │                     │                  │ patterns.                         │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ Detect key errors, fall back to   │
+  │ BYOK key            │ LLM calls fail   │ platform credits with user        │
+  │ invalid/exhausted   │ for that user    │ notification. Prompt user to      │
+  │                     │                  │ update key.                       │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ Automatic token refresh. If       │
+  │ Integration token   │ Sync fails       │ refresh fails, mark integration   │
+  │ expired             │                  │ as "reconnect needed" and notify  │
+  │                     │                  │ user.                             │
+  ├─────────────────────┼──────────────────┼───────────────────────────────────┤
+  │                     │                  │ Client sends supported version    │
+  │ Client sends        │                  │ range on connect. Server          │
+  │ unsupported schema  │ UI rendering     │ constrains agent output to        │
+  │ version             │ fails            │ compatible version. Graceful      │
+  │                     │                  │ degradation for unknown           │
+  │                     │                  │ components.                       │
+  └─────────────────────┴──────────────────┴───────────────────────────────────┘
+  ---
+  14. Decision Summary
+  ┌──────────────────┬─────────────────────┬───────────────────────────────────┐
+  │     Decision     │       Choice        │          Primary Reason           │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │ Language         │ TypeScript (Bun)    │ Unified stack, best LLM SDK       │
+  │                  │                     │ ecosystem, developer velocity     │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │ Web framework    │ Hono                │ Fastest TS framework, minimal     │
+  │                  │                     │ overhead, edge-ready              │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │ Primary database │ PostgreSQL +        │ Single system for relational +    │
+  │                  │ pgvector            │ vector + JSONB + RLS              │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │ Cache            │ Redis               │ Industry standard, sub-ms         │
+  │                  │                     │ latency, rate limiting primitives │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │ Message bus      │ NATS JetStream      │ Unified pub/sub + streaming,      │
+  │                  │                     │ simpler than Kafka, low latency   │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │ Durable          │ Temporal            │ Purpose-built for long-running    │
+  │ execution        │                     │ agent workflows                   │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │                  │ Expo (React Native  │ Single codebase for all           │
+  │ Frontend         │ + Web)              │ platforms, dynamic rendering      │
+  │                  │                     │ model                             │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │ Container        │ Kubernetes (EKS)    │ Required at target scale,         │
+  │ orchestration    │                     │ industry standard                 │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │ LLM default      │ Anthropic Claude    │ Best tool calling, strongest      │
+  │                  │ family              │ safety, tiered model family       │
+  ├──────────────────┼─────────────────────┼───────────────────────────────────┤
+  │ Agent            │ Swarm (coordinator  │ Parallel execution, fault         │
+  │ architecture     │ + specialists)      │ isolation, cost optimization via  │
+  │                  │                     │ model tiering                     │
+  └──────────────────┴─────────────────────┴───────────────────────────────────┘
+  ---
+  This architecture is designed to evolve. Phase 1 can ship with a simplified
+  version — single agent per user (coordinator acts as both router and
+  executor), pgvector instead of dedicated vector DB, BullMQ instead of Temporal
+   if the team isn't experienced with it. The key is that the interfaces are 
+  correct from day one: the memory service API, the UI schema protocol, the
+  skill manifest format, and the agent message envelope. These contracts enable
+  the system to scale internally without breaking the product surface.
