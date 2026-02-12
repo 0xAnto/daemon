@@ -1,9 +1,11 @@
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/lib/auth'
+import Homepage from '@/pages/Homepage'
 import LoginPage from '@/pages/Login'
 import CommandCenter from '@/pages/CommandCenter'
 import Canvas from '@/pages/Canvas'
 import MemoryPage from '@/pages/Memory'
+import BillingPage from '@/pages/Billing'
 
 function AuthenticatedApp() {
   return (
@@ -13,9 +15,22 @@ function AuthenticatedApp() {
           <Route path="/" element={<CommandCenter />} />
           <Route path="/skill/:skillId" element={<Canvas />} />
           <Route path="/memory" element={<MemoryPage />} />
+          <Route path="/billing" element={<BillingPage />} />
+          <Route path="/login" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
     </div>
+  )
+}
+
+function UnauthenticatedApp() {
+  return (
+    <Routes>
+      <Route path="/" element={<Homepage />} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   )
 }
 
@@ -31,7 +46,7 @@ function AppRouter() {
   }
 
   if (!isAuthenticated) {
-    return <LoginPage />
+    return <UnauthenticatedApp />
   }
 
   return <AuthenticatedApp />

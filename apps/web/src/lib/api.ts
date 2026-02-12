@@ -1,4 +1,4 @@
-import type { StreamChunk, ProfileFact, Episode, WorkoutRecord, TrainingPlan, AuthUser, SkillInfo, ChatMessage } from '@/types'
+import type { StreamChunk, ProfileFact, Episode, WorkoutRecord, TrainingPlan, AuthUser, SkillInfo, ChatMessage, Session } from '@/types'
 
 const API_BASE = '' // Vite proxy handles /v1 -> localhost:3000
 
@@ -119,6 +119,19 @@ export const api = {
     return res.json()
   },
 
+  async loginWithGoogle(credential: string): Promise<{ token: string; user: AuthUser }> {
+    const res = await fetch(`${API_BASE}/v1/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data.error || `Google login failed: ${res.status}`)
+    }
+    return res.json()
+  },
+
   async me(): Promise<AuthUser> {
     const res = await authFetch(`${API_BASE}/v1/auth/me`)
     if (!res.ok) throw new Error(`Auth check failed: ${res.status}`)
@@ -128,6 +141,16 @@ export const api = {
 
   async logout(): Promise<void> {
     await authFetch(`${API_BASE}/v1/auth/logout`, { method: 'POST' })
+  },
+
+  async updateMe(name: string): Promise<AuthUser> {
+    const res = await authFetch(`${API_BASE}/v1/auth/me`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    })
+    if (!res.ok) throw new Error(`Failed to update user: ${res.status}`)
+    const data = await res.json()
+    return data.user
   },
 
   // --- Skills ---
@@ -148,7 +171,16 @@ export const api = {
 
   // --- Chat ---
 
-  async chat(message: string, sessionId?: string): Promise<ReadableStream<StreamChunk>> {
+  async createSession(id: string): Promise<{ sessionId: string }> {
+    const res = await authFetch(`${API_BASE}/v1/sessions`, {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    })
+    if (!res.ok) throw new Error(`Failed to create session: ${res.status}`)
+    return res.json()
+  },
+
+  async chat(message: string, sessionId: string): Promise<ReadableStream<StreamChunk>> {
     const res = await authFetch(`${API_BASE}/v1/chat`, {
       method: 'POST',
       body: JSON.stringify({ message, sessionId }),
@@ -179,6 +211,20 @@ export const api = {
     if (!res.ok) throw new Error(`Failed to fetch episodes: ${res.status}`)
     const data = await res.json()
     return data.episodes ?? []
+  },
+
+  async updateProfileFact(id: string, value: string): Promise<ProfileFact> {
+    const res = await authFetch(`${API_BASE}/v1/memory/profile/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ value }),
+    })
+    if (!res.ok) throw new Error(`Failed to update profile fact: ${res.status}`)
+    const data = await res.json()
+    return data.fact
+  },
+
+  async deleteProfileFact(id: string): Promise<void> {
+    await authFetch(`${API_BASE}/v1/memory/profile/${id}`, { method: 'DELETE' })
   },
 
   async getWorkouts(): Promise<WorkoutRecord[]> {
@@ -218,11 +264,15 @@ export const api = {
 
   // --- Sessions ---
 
-  async getActiveSession(): Promise<string> {
-    const res = await authFetch(`${API_BASE}/v1/sessions/active`)
-    if (!res.ok) throw new Error(`Failed to get active session: ${res.status}`)
+  async getSessions(): Promise<Session[]> {
+    const res = await authFetch(`${API_BASE}/v1/sessions`)
+    if (!res.ok) return []
     const data = await res.json()
-    return data.sessionId
+    return data.sessions ?? []
+  },
+
+  async deleteSession(id: string): Promise<void> {
+    await authFetch(`${API_BASE}/v1/sessions/${id}`, { method: 'DELETE' })
   },
 
   async getSessionMessages(sessionId: string): Promise<{ role: string; content: string; createdAt: string }[]> {
@@ -336,6 +386,65 @@ export const api = {
 
   async uncompleteHabit(id: string): Promise<void> {
     await authFetch(`${API_BASE}/v1/habits/${id}/complete`, { method: 'DELETE' })
+  },
+
+  // --- Billing ---
+
+  async getPlans(): Promise<{ id: string; name: string; priceCents: number; dailyMessageLimit: number | null; monthlyTokenLimit: number | null; modelTier: string; features: Record<string, unknown> }[]> {
+    const res = await authFetch(`${API_BASE}/v1/billing/plans`)
+    if (!res.ok) return []
+    const data = await res.json()
+    return data.plans ?? []
+  },
+
+  async getSubscription(): Promise<{ subscription: { id: string; planId: string; creditBalance: number; status: string; startedAt: string; expiresAt: string | null } | null; plan: { id: string; name: string; priceCents: number; dailyMessageLimit: number | null; modelTier: string; features: Record<string, unknown> } | null }> {
+    const res = await authFetch(`${API_BASE}/v1/billing/subscription`)
+    if (!res.ok) return { subscription: null, plan: null }
+    return res.json()
+  },
+
+  async getUsage(): Promise<{ today: { messages: number; inputTokens: number; outputTokens: number }; month: { messages: number; inputTokens: number; outputTokens: number }; daily: { date: string; messages: number; tokens: number }[] }> {
+    const res = await authFetch(`${API_BASE}/v1/billing/usage`)
+    if (!res.ok) return { today: { messages: 0, inputTokens: 0, outputTokens: 0 }, month: { messages: 0, inputTokens: 0, outputTokens: 0 }, daily: [] }
+    return res.json()
+  },
+
+  async getCredits(): Promise<{ balance: number; ledger: { id: string; amount: number; type: string; description: string; createdAt: string }[] }> {
+    const res = await authFetch(`${API_BASE}/v1/billing/credits`)
+    if (!res.ok) return { balance: 0, ledger: [] }
+    return res.json()
+  },
+
+  async purchaseCredits(amount: number): Promise<{ balance: number; purchased: number }> {
+    const res = await authFetch(`${API_BASE}/v1/billing/credits/purchase`, {
+      method: 'POST',
+      body: JSON.stringify({ amount }),
+    })
+    if (!res.ok) throw new Error('Purchase failed')
+    return res.json()
+  },
+
+  async upgradePlan(planId: string): Promise<void> {
+    const res = await authFetch(`${API_BASE}/v1/billing/subscription/upgrade`, {
+      method: 'POST',
+      body: JSON.stringify({ planId }),
+    })
+    if (!res.ok) throw new Error('Upgrade failed')
+  },
+
+  // --- Consolidated initial load ---
+
+  async getInitialData(): Promise<{
+    profile: ProfileFact[]
+    skills: (SkillInfo & { summary: string })[]
+    workoutStats: Record<string, unknown>
+    recentWorkouts: WorkoutRecord[]
+    trainingPlans: TrainingPlan[]
+    unreadNotifications: number
+  }> {
+    const res = await authFetch(`${API_BASE}/v1/ui/initial-data`)
+    if (!res.ok) throw new Error(`Failed to fetch initial data: ${res.status}`)
+    return res.json()
   },
 
   async health(): Promise<{ status: string }> {

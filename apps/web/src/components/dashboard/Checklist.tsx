@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import clsx from 'clsx'
 import { Card } from '../ui/Card'
-import { EmptyState } from '../ui/EmptyState'
-import { CheckCircle2, Circle, ClipboardList } from 'lucide-react'
+import { CheckCircle2, Circle } from 'lucide-react'
 
 interface ChecklistItem {
   id: string
@@ -51,13 +50,7 @@ export function Checklist({
         )}
       </div>
 
-      {items.length === 0 ? (
-        <EmptyState
-          icon={<ClipboardList size={28} />}
-          title="No items"
-          description="Your checklist is empty."
-        />
-      ) : (
+      {items.length === 0 ? null : (
         <div className="flex flex-col gap-1">
           {items.map((item) => {
             const completed = getCompleted(item)

@@ -1,4 +1,4 @@
-import type { Db } from '@daemon/db'
+import type { Sql } from '@daemon/db'
 import type { AssembledContext, ContextAssemblyParams, ProfileFact, Episode } from '@daemon/shared'
 import { estimateTokens } from '@daemon/shared'
 import { ProfileMemoryStore } from './profile'
@@ -13,11 +13,11 @@ export class MemoryService {
   public conversation: ConversationStore
   public structured: StructuredDataStore
 
-  constructor(private db: Db) {
-    this.profile = new ProfileMemoryStore(db)
-    this.episodic = new EpisodicMemoryStore(db)
-    this.conversation = new ConversationStore(db)
-    this.structured = new StructuredDataStore(db)
+  constructor(private sql: Sql) {
+    this.profile = new ProfileMemoryStore(sql)
+    this.episodic = new EpisodicMemoryStore(sql)
+    this.conversation = new ConversationStore(sql)
+    this.structured = new StructuredDataStore(sql)
   }
 
   /** Assemble the full context window for an agent invocation */
@@ -30,33 +30,27 @@ export class MemoryService {
       this.episodic.search(userId, query, 5),
       this.conversation.getRecent(userId, sessionId, 10),
       skillId ? this.structured.query(userId, skillId, 'workout', 5) : Promise.resolve([]),
-      // Query training plans across all skills so the agent sees all active plans
       Promise.all(
         ['fitness', 'learning'].map(sid => this.structured.query(userId, sid, 'training_plan', 1))
       ).then(results => results.flat()),
     ])
 
-    // Merge training plans into structured context
     const allStructured = [...structuredCtx, ...trainingPlans]
 
-    // Pack profile into budget
     const packedProfile = this.packToTokenBudget(
       profileFacts,
       tokenBudget.profile,
       (f) => `${f.category}/${f.key}: ${f.value}`,
     )
 
-    // Pack episodes into budget
     const packedEpisodes = this.packToTokenBudget(
       relevantEpisodes,
       tokenBudget.episodic,
       (e) => e.content,
     )
 
-    // Pack conversation into budget (take from most recent)
     const packedConvo = this.packConversation(recentConvo, tokenBudget.conversation)
 
-    // Pack structured data into budget
     const packedStructured = this.packToTokenBudget(
       allStructured,
       tokenBudget.structured,
@@ -85,6 +79,7 @@ export class MemoryService {
       content,
       importance: opts?.importance ?? 0.5,
       embedding,
+      memoryType: 'working',
     })
   }
 
@@ -101,7 +96,6 @@ export class MemoryService {
   }
 
   private packConversation(messages: { role: string; content: string }[], budget: number): { role: string; content: string }[] {
-    // Take from most recent, working backwards
     const result: { role: string; content: string }[] = []
     let tokens = 0
     for (let i = messages.length - 1; i >= 0; i--) {

@@ -1,7 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb } from '@daemon/db'
-import { profileMemory } from '@daemon/db'
-import { eq, and } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 
 export const removeProfile: ToolDefinition = {
   name: 'remove_profile',
@@ -23,22 +21,19 @@ export const removeProfile: ToolDefinition = {
     },
     required: ['category', 'key'],
   },
-  skillId: 'fitness',
+  skillId: '_shared',
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as { category: string; key: string }
-    const db = getDb()
+    const sql = getSql()
 
-    const result = await db
-      .delete(profileMemory)
-      .where(
-        and(
-          eq(profileMemory.userId, ctx.userId),
-          eq(profileMemory.category, input.category),
-          eq(profileMemory.key, input.key),
-        ),
-      )
-      .returning({ id: profileMemory.id })
+    const result = await sql`
+      DELETE FROM profile_memory
+      WHERE user_id = ${ctx.userId}
+        AND category = ${input.category}
+        AND key = ${input.key}
+      RETURNING id
+    `
 
     if (result.length === 0) {
       return {

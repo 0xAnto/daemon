@@ -1,6 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb } from '@daemon/db'
-import { skillData } from '@daemon/db'
+import { getSql } from '@daemon/db'
 
 export const logWorkout: ToolDefinition = {
   name: 'log_workout',
@@ -41,7 +40,7 @@ export const logWorkout: ToolDefinition = {
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as Record<string, unknown>
-    const db = getDb()
+    const sql = getSql()
 
     const workoutData: Record<string, unknown> = {
       type: input.type,
@@ -52,7 +51,6 @@ export const logWorkout: ToolDefinition = {
       date: new Date().toISOString().split('T')[0],
     }
 
-    // Calculate pace for cardio
     if (input.distance_km && input.duration_min) {
       const paceDecimal = (input.duration_min as number) / (input.distance_km as number)
       const paceMin = Math.floor(paceDecimal)
@@ -60,15 +58,11 @@ export const logWorkout: ToolDefinition = {
       workoutData.pace_per_km = `${paceMin}:${String(paceSec).padStart(2, '0')}`
     }
 
-    const [row] = await db
-      .insert(skillData)
-      .values({
-        userId: ctx.userId,
-        skillId: 'fitness',
-        entityType: 'workout',
-        data: workoutData,
-      })
-      .returning({ id: skillData.id })
+    const [row] = await sql`
+      INSERT INTO skill_data (user_id, skill_id, entity_type, data)
+      VALUES (${ctx.userId}, 'fitness', 'workout', ${sql.json(workoutData as Record<string, any>)})
+      RETURNING id
+    `
 
     return {
       success: true,

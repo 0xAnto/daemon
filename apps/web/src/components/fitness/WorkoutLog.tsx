@@ -1,7 +1,6 @@
 import clsx from 'clsx'
 import { Card } from '../ui/Card'
 import { Badge } from '../ui/Badge'
-import { EmptyState } from '../ui/EmptyState'
 import {
   Dumbbell,
   Bike,
@@ -104,13 +103,7 @@ export function WorkoutLog({
     <Card className={clsx('flex flex-col', className)}>
       <h3 className="text-sm font-medium text-zinc-300 mb-4">{title}</h3>
 
-      {workouts.length === 0 ? (
-        <EmptyState
-          icon={<Dumbbell size={28} />}
-          title="No workouts yet"
-          description="Log your first workout to see it here."
-        />
-      ) : (
+      {workouts.length === 0 ? null : (
         <div className="flex flex-col gap-1">
           {displayWorkouts.map((workout) => {
             const typeLower = workout.type.toLowerCase()

@@ -164,6 +164,15 @@ export class AgentRuntime {
         )
         allToolResults.push(result)
 
+        // Intercept UI mutation sentinel from update_ui tool
+        const resultData = result.result as Record<string, unknown> | undefined
+        if (resultData && resultData._ui_mutation === true) {
+          yield {
+            type: 'ui_mutation',
+            mutation: resultData.mutation as import('@daemon/shared').UIMutation,
+          }
+        }
+
         yield {
           type: 'tool_result',
           toolCallId: tc.id,
@@ -253,6 +262,13 @@ export class AgentRuntime {
     parts.push(`- Reference what you know about the user in your responses — show you remember them`)
     parts.push(`- If you don't know much about the user yet, ask about their goals and interests`)
     parts.push(`- Be proactive — suggest next steps, offer plans, and guide the user without waiting to be asked`)
+
+    parts.push(`\n## Proactive behavior:`)
+    parts.push(`- After saving data (workouts, plans, profile), immediately provide analysis and next steps`)
+    parts.push(`- When creating a training plan, walk through today's or this week's session right away`)
+    parts.push(`- Suggest relevant follow-ups: "Want me to set a reminder for tomorrow's workout?"`)
+    parts.push(`- If the user shares a goal, immediately propose a concrete plan — don't wait to be asked`)
+    parts.push(`- Reference recent activity to provide personalized context`)
 
     parts.push(`\n## CRITICAL — Response rules after using tools:`)
     parts.push(`- After EVERY tool call, you MUST write a substantive text response to the user`)

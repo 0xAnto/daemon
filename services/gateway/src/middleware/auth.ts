@@ -1,5 +1,5 @@
 import { createMiddleware } from 'hono/factory'
-import { getRawSql } from '@daemon/db/src/client'
+import { getSql } from '@daemon/db'
 
 export type AuthEnv = {
   Variables: {
@@ -16,7 +16,7 @@ export const authMiddleware = createMiddleware<AuthEnv>(async (c, next) => {
   }
 
   const token = authHeader.slice(7)
-  const sql = getRawSql()
+  const sql = getSql()
 
   const [session] = await sql`
     SELECT user_id FROM auth_sessions

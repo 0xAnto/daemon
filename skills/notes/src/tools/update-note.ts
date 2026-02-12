@@ -1,6 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb } from '@daemon/db'
-import { sql } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 
 export const updateNote: ToolDefinition = {
   name: 'update_note',
@@ -32,7 +31,7 @@ export const updateNote: ToolDefinition = {
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as Record<string, unknown>
-    const db = getDb()
+    const sql = getSql()
 
     const updates: Record<string, unknown> = {}
     if (input.title !== undefined) updates.title = input.title
@@ -43,19 +42,18 @@ export const updateNote: ToolDefinition = {
       return { success: false, message: 'No updates provided' }
     }
 
-    const result = await db.execute(sql`
+    const result = await sql`
       UPDATE skill_data
-      SET data = data || ${JSON.stringify(updates)}::jsonb,
+      SET data = data || ${sql.json(updates as Record<string, any>)},
           updated_at = now()
-      WHERE id = ${input.note_id}
+      WHERE id = ${input.note_id as string}
         AND user_id = ${ctx.userId}
         AND skill_id = 'notes'
         AND entity_type = 'note'
       RETURNING id
-    `)
+    `
 
-    const rows = result as unknown as Record<string, unknown>[]
-    if (!rows.length) {
+    if (!result.length) {
       return { success: false, message: 'Note not found' }
     }
 

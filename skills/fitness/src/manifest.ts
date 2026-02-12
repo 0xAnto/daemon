@@ -2,9 +2,8 @@ import type { SkillManifest } from '@daemon/shared'
 import { logWorkout } from './tools/log-workout'
 import { getProgress } from './tools/get-progress'
 import { getPlan } from './tools/get-plan'
-import { updateProfile } from './tools/update-profile'
-import { removeProfile } from './tools/remove-profile'
 import { saveTrainingPlan } from './tools/save-training-plan'
+import { deleteTrainingPlan } from './tools/delete-training-plan'
 import { FITNESS_SYSTEM_PROMPT } from './prompts'
 
 export const fitnessManifest: SkillManifest = {
@@ -21,7 +20,7 @@ export const fitnessManifest: SkillManifest = {
     modelTier: 'standard',
   },
 
-  tools: [logWorkout, getProgress, getPlan, updateProfile, removeProfile, saveTrainingPlan],
+  tools: [logWorkout, getProgress, getPlan, saveTrainingPlan, deleteTrainingPlan],
 
   memorySchema: {
     entityTypes: [

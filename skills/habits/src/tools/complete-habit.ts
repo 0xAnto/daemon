@@ -1,7 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb } from '@daemon/db'
-import { skillData } from '@daemon/db'
-import { sql } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 
 export const completeHabit: ToolDefinition = {
   name: 'complete_habit',
@@ -20,11 +18,11 @@ export const completeHabit: ToolDefinition = {
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as Record<string, unknown>
-    const db = getDb()
+    const sql = getSql()
     const today = new Date().toISOString().slice(0, 10)
 
     // Check if already completed
-    const existing = await db.execute(sql`
+    const existing = await sql`
       SELECT id FROM skill_data
       WHERE user_id = ${ctx.userId}
         AND skill_id = 'habits'
@@ -32,22 +30,21 @@ export const completeHabit: ToolDefinition = {
         AND data->>'habit_id' = ${input.habit_id as string}
         AND data->>'date' = ${today}
       LIMIT 1
-    `)
+    `
 
-    const rows = existing as unknown as Record<string, unknown>[]
-    if (rows.length > 0) {
+    if (existing.length > 0) {
       return { success: true, message: 'Habit already completed today' }
     }
 
-    await db.insert(skillData).values({
-      userId: ctx.userId,
-      skillId: 'habits',
-      entityType: 'habit_completion',
-      data: {
-        habit_id: input.habit_id,
-        date: today,
-      },
-    })
+    const completionData = {
+      habit_id: input.habit_id,
+      date: today,
+    }
+
+    await sql`
+      INSERT INTO skill_data (user_id, skill_id, entity_type, data)
+      VALUES (${ctx.userId}, 'habits', 'habit_completion', ${sql.json(completionData as Record<string, any>)})
+    `
 
     return {
       success: true,

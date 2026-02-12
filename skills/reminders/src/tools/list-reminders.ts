@@ -1,6 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb, reminders } from '@daemon/db'
-import { eq, and, desc } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 
 export const listReminders: ToolDefinition = {
   name: 'list_reminders',
@@ -22,26 +21,23 @@ export const listReminders: ToolDefinition = {
   execute: async (params: unknown, ctx) => {
     const input = params as Record<string, unknown>
     const status = (input.status as string) ?? 'pending'
-    const db = getDb()
+    const sql = getSql()
 
-    const rows = await db
-      .select()
-      .from(reminders)
-      .where(
-        and(
-          eq(reminders.userId, ctx.userId),
-          eq(reminders.status, status),
-        ),
-      )
-      .orderBy(desc(reminders.dueAt))
-      .limit(20)
+    const rows = await sql`
+      SELECT id, title, message, due_at, recurrence, status
+      FROM reminders
+      WHERE user_id = ${ctx.userId}
+        AND status = ${status}
+      ORDER BY due_at DESC
+      LIMIT 20
+    `
 
     return {
       reminders: rows.map((r) => ({
         id: r.id,
         title: r.title,
         message: r.message,
-        due_at: r.dueAt.toISOString(),
+        due_at: new Date(r.due_at as string).toISOString(),
         recurrence: r.recurrence,
         status: r.status,
       })),

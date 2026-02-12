@@ -26,10 +26,11 @@ export function Card({
   return (
     <div
       className={clsx(
-        'bg-zinc-900 border border-zinc-800 rounded-xl shadow-lg',
+        'bg-zinc-900/70 backdrop-blur-sm border border-zinc-800/60 rounded-xl',
+        'shadow-lg shadow-black/20',
         paddingMap[padding],
-        hover && 'transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-xl',
-        glow && 'hover:border-daemon-500/30 hover:shadow-daemon-500/5',
+        hover && 'transition-all duration-300 ease-out hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/30 hover:border-zinc-700/60',
+        glow && 'hover:border-daemon-500/25 hover:shadow-daemon-500/5',
         className,
       )}
     >

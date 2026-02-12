@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { User, Dumbbell, NotebookPen, CalendarDays, HeartPulse, Wallet, BookOpen, Bell, Grid3X3, type LucideIcon } from 'lucide-react'
+import { User, Dumbbell, NotebookPen, CalendarDays, HeartPulse, Wallet, BookOpen, Bell, Grid3X3, Pencil, Trash2, Check, X, type LucideIcon } from 'lucide-react'
 import clsx from 'clsx'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -19,20 +19,48 @@ const skillIcons: Record<string, LucideIcon> = {
 
 interface ProfilePanelProps {
   className?: string
+  refreshKey?: number
+  initialProfile?: ProfileFact[]
+  initialSkills?: (SkillInfo & { summary: string })[]
 }
 
-export function ProfilePanel({ className }: ProfilePanelProps) {
+export function ProfilePanel({ className, refreshKey, initialProfile, initialSkills }: ProfilePanelProps) {
   const { user } = useAuth()
   const navigate = useNavigate()
-  const [facts, setFacts] = useState<ProfileFact[]>([])
-  const [skills, setSkills] = useState<SkillInfo[]>([])
-  const [summaries, setSummaries] = useState<Record<string, string>>({})
+  const [facts, setFacts] = useState<ProfileFact[]>(initialProfile ?? [])
+  const [skills, setSkills] = useState<SkillInfo[]>(initialSkills ?? [])
+  const [summaries, setSummaries] = useState<Record<string, string>>(() => {
+    if (!initialSkills) return {}
+    const map: Record<string, string> = {}
+    for (const s of initialSkills) {
+      if (s.summary) map[s.id] = s.summary
+    }
+    return map
+  })
+  const hasInitialData = useRef(!!initialProfile)
 
+  // Populate from initial data when it arrives (async from parent)
   useEffect(() => {
+    if (initialProfile && !hasInitialData.current) {
+      setFacts(initialProfile)
+      hasInitialData.current = true
+    }
+    if (initialSkills) {
+      setSkills(initialSkills)
+      const map: Record<string, string> = {}
+      for (const s of initialSkills) {
+        if (s.summary) map[s.id] = s.summary
+      }
+      setSummaries(map)
+    }
+  }, [initialProfile, initialSkills])
+
+  // Refetch on refreshKey change (after chat activity), but skip the initial mount if we have initial data
+  useEffect(() => {
+    if (refreshKey === 0 && hasInitialData.current) return
     api.getProfile().then(setFacts).catch(() => {})
     api.getSkills().then((loadedSkills) => {
       setSkills(loadedSkills)
-      // Fetch summaries for active skills
       const activeSkills = loadedSkills.filter((s) => s.status === 'active')
       Promise.all(
         activeSkills.map((s) =>
@@ -46,6 +74,43 @@ export function ProfilePanel({ className }: ProfilePanelProps) {
         setSummaries(map)
       }).catch(() => {})
     }).catch(() => {})
+  }, [refreshKey])
+
+  // Fact editing state
+  const [editingFactId, setEditingFactId] = useState<string | null>(null)
+  const [editFactValue, setEditFactValue] = useState('')
+  const editFactRef = useRef<HTMLInputElement>(null)
+
+  const startEditFact = useCallback((fact: ProfileFact) => {
+    setEditingFactId(fact.id)
+    setEditFactValue(fact.value)
+    setTimeout(() => editFactRef.current?.focus(), 0)
+  }, [])
+
+  const saveEditFact = useCallback(async () => {
+    if (!editingFactId) return
+    const trimmed = editFactValue.trim()
+    const existing = facts.find((f) => f.id === editingFactId)
+    if (!trimmed || trimmed === existing?.value) {
+      setEditingFactId(null)
+      return
+    }
+    try {
+      const updated = await api.updateProfileFact(editingFactId, trimmed)
+      setFacts((prev) => prev.map((f) => (f.id === editingFactId ? { ...f, value: updated.value } : f)))
+    } catch {
+      // ignore
+    }
+    setEditingFactId(null)
+  }, [editingFactId, editFactValue, facts])
+
+  const deleteFact = useCallback(async (id: string) => {
+    try {
+      await api.deleteProfileFact(id)
+      setFacts((prev) => prev.filter((f) => f.id !== id))
+    } catch {
+      // ignore
+    }
   }, [])
 
   // Group facts by category
@@ -59,9 +124,13 @@ export function ProfilePanel({ className }: ProfilePanelProps) {
       {/* User info */}
       <div className="px-4 py-4 border-b border-zinc-800/60">
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-full bg-zinc-700 flex items-center justify-center shrink-0">
-            <User className="h-4.5 w-4.5 text-zinc-300" />
-          </div>
+          {user?.avatarUrl ? (
+            <img src={user.avatarUrl} alt="" className="h-9 w-9 rounded-full object-cover shrink-0" />
+          ) : (
+            <div className="h-9 w-9 rounded-full bg-zinc-700 flex items-center justify-center shrink-0">
+              <User className="h-4.5 w-4.5 text-zinc-300" />
+            </div>
+          )}
           <div className="min-w-0">
             <p className="text-sm font-medium text-zinc-200 truncate">{user?.name ?? 'User'}</p>
             <p className="text-xs text-zinc-500 truncate">{user?.email}</p>
@@ -80,20 +149,48 @@ export function ProfilePanel({ className }: ProfilePanelProps) {
                 </h4>
                 <div className="space-y-1">
                   {items.map((f) => (
-                    <div key={f.id} className="flex justify-between items-baseline gap-2">
-                      <span className="text-xs text-zinc-400 truncate">{f.key.replace(/_/g, ' ')}</span>
-                      <span className="text-xs text-zinc-200 font-medium shrink-0">{f.value}</span>
+                    <div key={f.id} className="group flex items-baseline gap-2">
+                      <span className="text-xs text-zinc-400 truncate shrink-0">{f.key.replace(/_/g, ' ')}</span>
+                      <div className="flex-1 min-w-0 flex items-baseline justify-end gap-1">
+                        {editingFactId === f.id ? (
+                          <input
+                            ref={editFactRef}
+                            value={editFactValue}
+                            onChange={(e) => setEditFactValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') saveEditFact()
+                              if (e.key === 'Escape') setEditingFactId(null)
+                            }}
+                            onBlur={saveEditFact}
+                            className="text-xs text-zinc-200 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 w-full focus:outline-none focus:border-daemon-500"
+                          />
+                        ) : (
+                          <>
+                            <span className="text-xs text-zinc-200 font-medium truncate">{f.value}</span>
+                            <button
+                              onClick={() => startEditFact(f)}
+                              className="p-0.5 rounded text-zinc-600 hover:text-zinc-300 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                              title="Edit"
+                            >
+                              <Pencil className="h-2.5 w-2.5" />
+                            </button>
+                            <button
+                              onClick={() => deleteFact(f.id)}
+                              className="p-0.5 rounded text-zinc-600 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                              title="Delete"
+                            >
+                              <Trash2 className="h-2.5 w-2.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
               </div>
             ))}
           </div>
-        ) : (
-          <p className="text-xs text-zinc-600 italic">
-            No profile data yet. Chat with Daemon to get started.
-          </p>
-        )}
+        ) : null}
       </div>
 
       {/* Skills nav */}

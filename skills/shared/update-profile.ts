@@ -1,12 +1,10 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb } from '@daemon/db'
-import { profileMemory } from '@daemon/db'
-import { eq, and } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 
 export const updateProfile: ToolDefinition = {
   name: 'update_profile',
   description:
-    'Store or update a fact about the user (goals, preferences, health data, personal info). Call this whenever the user shares personal information, goals, or preferences that should be remembered.',
+    'Store or update a fact about the user (goals, preferences, personal info). Call this whenever the user shares personal information, goals, or preferences that should be remembered long-term.',
   parameters: {
     type: 'object',
     properties: {
@@ -27,32 +25,21 @@ export const updateProfile: ToolDefinition = {
     },
     required: ['category', 'key', 'value'],
   },
-  skillId: 'fitness',
+  skillId: '_shared',
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as { category: string; key: string; value: string }
-    const db = getDb()
+    const sql = getSql()
 
-    // Upsert: insert or update on conflict (user_id + category + key)
-    await db
-      .insert(profileMemory)
-      .values({
-        userId: ctx.userId,
-        category: input.category,
-        key: input.key,
-        value: input.value,
-        confidence: 1.0,
-        source: 'user_stated',
-      })
-      .onConflictDoUpdate({
-        target: [profileMemory.userId, profileMemory.category, profileMemory.key],
-        set: {
-          value: input.value,
-          confidence: 1.0,
-          source: 'user_stated',
-          updatedAt: new Date(),
-        },
-      })
+    await sql`
+      INSERT INTO profile_memory (user_id, category, key, value, confidence, source)
+      VALUES (${ctx.userId}, ${input.category}, ${input.key}, ${input.value}, ${1.0}, 'user_stated')
+      ON CONFLICT (user_id, category, key) DO UPDATE SET
+        value = ${input.value},
+        confidence = ${1.0},
+        source = 'user_stated',
+        updated_at = now()
+    `
 
     return {
       success: true,

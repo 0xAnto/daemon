@@ -1,37 +1,31 @@
-import { eq, and, desc } from 'drizzle-orm'
-import { skillData } from '@daemon/db'
-import type { Db } from '@daemon/db'
+import type { Sql } from '@daemon/db'
 
 export class StructuredDataStore {
-  constructor(private db: Db) {}
+  constructor(private sql: Sql) {}
 
   async query(userId: string, skillId: string, entityType: string, limit = 10): Promise<{ id: string; entityType: string; data: Record<string, unknown>; createdAt: Date }[]> {
-    const rows = await this.db
-      .select()
-      .from(skillData)
-      .where(
-        and(
-          eq(skillData.userId, userId),
-          eq(skillData.skillId, skillId),
-          eq(skillData.entityType, entityType),
-        ),
-      )
-      .orderBy(desc(skillData.createdAt))
-      .limit(limit)
+    const rows = await this.sql`
+      SELECT id, entity_type, data, created_at
+      FROM skill_data
+      WHERE user_id = ${userId} AND skill_id = ${skillId} AND entity_type = ${entityType}
+      ORDER BY created_at DESC
+      LIMIT ${limit}
+    `
 
-    return rows.map((r) => ({
+    return rows.map((r: any) => ({
       id: r.id,
-      entityType: r.entityType,
+      entityType: r.entity_type,
       data: r.data as Record<string, unknown>,
-      createdAt: r.createdAt,
+      createdAt: r.created_at,
     }))
   }
 
   async insert(userId: string, skillId: string, entityType: string, data: Record<string, unknown>): Promise<string> {
-    const [row] = await this.db
-      .insert(skillData)
-      .values({ userId, skillId, entityType, data })
-      .returning({ id: skillData.id })
+    const [row] = await this.sql`
+      INSERT INTO skill_data (user_id, skill_id, entity_type, data)
+      VALUES (${userId}, ${skillId}, ${entityType}, ${this.sql.json(data as Record<string, any>)})
+      RETURNING id
+    `
 
     return row.id
   }

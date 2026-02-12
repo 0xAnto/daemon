@@ -12,8 +12,6 @@ import {
   type TooltipProps,
 } from 'recharts'
 import { Card } from '../ui/Card'
-import { EmptyState } from '../ui/EmptyState'
-import { TrendingUp } from 'lucide-react'
 
 interface MetricData {
   label: string
@@ -127,13 +125,7 @@ export function ProgressChart({
         </div>
       </div>
 
-      {!hasData ? (
-        <EmptyState
-          icon={<TrendingUp size={32} />}
-          title="No progress data"
-          description="Track some activities to see your progress over time."
-        />
-      ) : (
+      {!hasData ? null : (
         <div style={{ width: '100%', height: 300 }}>
           <ResponsiveContainer>
             <LineChart

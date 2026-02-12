@@ -1,6 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb } from '@daemon/db'
-import { skillData } from '@daemon/db'
+import { getSql } from '@daemon/db'
 
 export const createNote: ToolDefinition = {
   name: 'create_note',
@@ -28,22 +27,20 @@ export const createNote: ToolDefinition = {
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as Record<string, unknown>
-    const db = getDb()
+    const sql = getSql()
 
-    const [row] = await db
-      .insert(skillData)
-      .values({
-        userId: ctx.userId,
-        skillId: 'notes',
-        entityType: 'note',
-        data: {
-          title: input.title,
-          content: input.content,
-          tags: input.tags ?? [],
-          pinned: false,
-        },
-      })
-      .returning({ id: skillData.id })
+    const noteData = {
+      title: input.title,
+      content: input.content,
+      tags: input.tags ?? [],
+      pinned: false,
+    }
+
+    const [row] = await sql`
+      INSERT INTO skill_data (user_id, skill_id, entity_type, data)
+      VALUES (${ctx.userId}, 'notes', 'note', ${sql.json(noteData as Record<string, any>)})
+      RETURNING id
+    `
 
     return {
       success: true,

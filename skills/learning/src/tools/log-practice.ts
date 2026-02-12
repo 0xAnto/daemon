@@ -1,5 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb, skillData } from '@daemon/db'
+import { getSql } from '@daemon/db'
 
 export const logPractice: ToolDefinition = {
   name: 'log_practice',
@@ -38,7 +38,7 @@ export const logPractice: ToolDefinition = {
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as Record<string, unknown>
-    const db = getDb()
+    const sql = getSql()
 
     const practiceData: Record<string, unknown> = {
       subject: input.subject,
@@ -49,15 +49,11 @@ export const logPractice: ToolDefinition = {
       date: new Date().toISOString().split('T')[0],
     }
 
-    const [row] = await db
-      .insert(skillData)
-      .values({
-        userId: ctx.userId,
-        skillId: 'learning',
-        entityType: 'practice_session',
-        data: practiceData,
-      })
-      .returning({ id: skillData.id })
+    const [row] = await sql`
+      INSERT INTO skill_data (user_id, skill_id, entity_type, data)
+      VALUES (${ctx.userId}, 'learning', 'practice_session', ${sql.json(practiceData as Record<string, any>)})
+      RETURNING id
+    `
 
     return {
       success: true,

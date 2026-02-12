@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { RotateCcw, Bot, SendHorizonal, Sparkles } from 'lucide-react'
+import { RotateCcw, Bot, SendHorizonal, Dumbbell, Bell, Sparkles, NotebookPen, Brain, BookOpen, TrendingUp } from 'lucide-react'
 import clsx from 'clsx'
 import { useChat } from '@/lib/use-chat'
 import { MessageBubble } from '@/components/chat/MessageBubble'
+import type { ChatMessage } from '@/types'
 
 function getGreeting(): string {
   const hour = new Date().getHours()
@@ -15,10 +16,12 @@ interface ChatMainProps {
   className?: string
   userName?: string
   onActivity?: () => void
+  chat?: ReturnType<typeof useChat>
 }
 
-export function ChatMain({ className, userName, onActivity }: ChatMainProps) {
-  const { messages, sendMessage, isStreaming, isLoadingHistory, clearMessages } = useChat()
+export function ChatMain({ className, userName, onActivity, chat: externalChat }: ChatMainProps) {
+  const internalChat = useChat()
+  const { messages, sendMessage, isStreaming, isLoadingHistory, clearMessages } = externalChat ?? internalChat
   const [value, setValue] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -74,12 +77,8 @@ export function ChatMain({ className, userName, onActivity }: ChatMainProps) {
       {/* Chat header */}
       <div className="flex items-center justify-between px-5 py-2.5 border-b border-zinc-800/60 shrink-0">
         <div className="flex items-center gap-2">
-          <div className="h-6 w-6 rounded-md bg-gradient-to-br from-daemon-500 to-daemon-700 flex items-center justify-center">
-            <Sparkles className="h-3 w-3 text-white" />
-          </div>
-          <span className="text-sm font-medium text-zinc-300">Daemon</span>
           {isStreaming && (
-            <span className="text-[10px] text-daemon-400 animate-pulse ml-1">thinking...</span>
+            <span className="text-[10px] text-daemon-400 animate-pulse">thinking...</span>
           )}
         </div>
         {messages.length > 0 && (
@@ -101,32 +100,33 @@ export function ChatMain({ className, userName, onActivity }: ChatMainProps) {
         </div>
       ) : messages.length === 0 ? (
         <div className="flex-1 flex items-center justify-center px-6">
-          <div className="text-center max-w-md">
-            <div className="mx-auto mb-5 h-14 w-14 rounded-2xl bg-gradient-to-br from-daemon-500/20 to-daemon-700/20 border border-daemon-500/10 flex items-center justify-center">
-              <Bot className="h-7 w-7 text-daemon-400" />
-            </div>
-            <h2 className="text-lg font-semibold text-zinc-200 mb-1.5">
+          <div className="text-center max-w-lg">
+            <h2 className="text-xl font-semibold text-zinc-100 mb-2">
               {getGreeting()}, {firstName}
             </h2>
-            <p className="text-sm text-zinc-500 leading-relaxed mb-5">
-              I'm Daemon, your personal AI. Tell me about your goals, log workouts, or ask me anything.
-              I'll remember everything.
+            <p className="text-sm text-zinc-500 leading-relaxed mb-8">
+              I remember everything about your life so you can focus on living it. Just talk to me — I'll handle the rest.
             </p>
+
             <div className="flex flex-wrap justify-center gap-2">
-              {[
-                'I want to lose 5kg in 2 months',
-                'Log a 30 min run',
-                'What do you know about me?',
-              ].map((suggestion) => (
+              {([
+                { icon: Dumbbell, label: 'I just ran for 30 minutes', color: 'text-orange-400' },
+                { icon: TrendingUp, label: 'Show my workout progress', color: 'text-emerald-400' },
+                { icon: Sparkles, label: 'Start a daily meditation habit', color: 'text-amber-400' },
+                { icon: NotebookPen, label: 'Save a note about project ideas', color: 'text-cyan-400' },
+                { icon: BookOpen, label: 'Help me learn guitar', color: 'text-rose-400' },
+                { icon: Brain, label: 'What do you know about me?', color: 'text-daemon-400' },
+              ] as const).map(({ icon: Icon, label, color }) => (
                 <button
-                  key={suggestion}
+                  key={label}
                   onClick={() => {
-                    setValue(suggestion)
+                    setValue(label)
                     textareaRef.current?.focus()
                   }}
-                  className="text-xs text-zinc-400 bg-zinc-800/60 border border-zinc-700/40 rounded-full px-3 py-1.5 hover:border-daemon-600/40 hover:text-zinc-300 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-full border border-zinc-800/60 bg-zinc-900/50 px-4 py-2 text-xs text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 hover:border-zinc-700/60 transition-all duration-200"
                 >
-                  {suggestion}
+                  <Icon className={clsx('h-3.5 w-3.5 shrink-0', color)} />
+                  <span>{label}</span>
                 </button>
               ))}
             </div>

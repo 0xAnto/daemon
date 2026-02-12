@@ -1,7 +1,6 @@
 import clsx from 'clsx'
 import { Card } from '../ui/Card'
 import { ProgressBar } from '../ui/ProgressBar'
-import { EmptyState } from '../ui/EmptyState'
 import {
   Target,
   Activity,
@@ -51,13 +50,7 @@ export function GoalTracker({ title, goals, className }: GoalTrackerProps) {
     <Card className={clsx('flex flex-col', className)}>
       <h3 className="text-sm font-medium text-zinc-300 mb-4">{title}</h3>
 
-      {goals.length === 0 ? (
-        <EmptyState
-          icon={<Target size={28} />}
-          title="No goals set"
-          description="Set some goals to track your progress."
-        />
-      ) : (
+      {goals.length === 0 ? null : (
         <div className="flex flex-col gap-4">
           {goals.map((goal, i) => {
             const percent = goal.target > 0

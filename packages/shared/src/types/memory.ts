@@ -19,6 +19,7 @@ export interface Episode {
   summary: string | null
   embedding: number[] | null
   importance: number
+  memoryType: 'working' | 'episodic' | 'semantic'
   createdAt: Date
   accessedAt: Date
   metadata: Record<string, unknown>

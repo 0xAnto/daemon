@@ -1,44 +1,6 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb, reminders } from '@daemon/db'
-import { eq, and } from 'drizzle-orm'
-
-function getNextDueDate(currentDue: Date, recurrence: Record<string, unknown>): Date {
-  const next = new Date(currentDue)
-  const interval = recurrence.interval as string
-
-  switch (interval) {
-    case 'daily':
-      next.setDate(next.getDate() + 1)
-      break
-    case 'weekly': {
-      const daysOfWeek = recurrence.days_of_week as string[] | undefined
-      if (daysOfWeek && daysOfWeek.length > 0) {
-        const dayMap: Record<string, number> = {
-          sunday: 0, monday: 1, tuesday: 2, wednesday: 3,
-          thursday: 4, friday: 5, saturday: 6,
-        }
-        const targetDays = daysOfWeek.map((d) => dayMap[d.toLowerCase()]).filter((d) => d !== undefined).sort((a, b) => a - b)
-        const currentDay = next.getDay()
-        // Find the next target day after current
-        const nextDay = targetDays.find((d) => d > currentDay) ?? targetDays[0]
-        const daysToAdd = nextDay > currentDay
-          ? nextDay - currentDay
-          : 7 - currentDay + nextDay
-        next.setDate(next.getDate() + (daysToAdd || 7))
-      } else {
-        next.setDate(next.getDate() + 7)
-      }
-      break
-    }
-    case 'monthly':
-      next.setMonth(next.getMonth() + 1)
-      break
-    default:
-      next.setDate(next.getDate() + 1)
-  }
-
-  return next
-}
+import { getSql } from '@daemon/db'
+import { calculateNextDueAt } from '../utils/recurrence'
 
 export const completeReminder: ToolDefinition = {
   name: 'complete_reminder',
@@ -57,46 +19,49 @@ export const completeReminder: ToolDefinition = {
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as Record<string, unknown>
-    const db = getDb()
+    const sql = getSql()
 
     // Fetch the reminder first to check recurrence
-    const [existing] = await db
-      .select()
-      .from(reminders)
-      .where(
-        and(
-          eq(reminders.id, input.reminder_id as string),
-          eq(reminders.userId, ctx.userId),
-        ),
-      )
+    const [existing] = await sql`
+      SELECT id, title, message, due_at, recurrence, source, metadata
+      FROM reminders
+      WHERE id = ${input.reminder_id as string}
+        AND user_id = ${ctx.userId}
+    `
 
     if (!existing) {
       return { success: false, error: 'Reminder not found or not owned by user.' }
     }
 
     // Mark as completed
-    await db
-      .update(reminders)
-      .set({ status: 'completed', updatedAt: new Date() })
-      .where(eq(reminders.id, existing.id))
+    await sql`
+      UPDATE reminders
+      SET status = 'completed', updated_at = now()
+      WHERE id = ${existing.id}
+    `
 
     // If recurring, create the next occurrence
     if (existing.recurrence) {
-      const recurrence = existing.recurrence as Record<string, unknown>
-      const nextDue = getNextDueDate(existing.dueAt, recurrence)
+      const recurrence = existing.recurrence as { interval: string; days_of_week?: string[] }
+      const nextDue = calculateNextDueAt(new Date(existing.due_at as string), recurrence)
 
-      const [nextRow] = await db
-        .insert(reminders)
-        .values({
-          userId: ctx.userId,
-          title: existing.title,
-          message: existing.message,
-          dueAt: nextDue,
-          recurrence: existing.recurrence,
-          source: existing.source,
-          metadata: existing.metadata,
-        })
-        .returning({ id: reminders.id })
+      if (!nextDue) {
+        return { success: true, message: `Reminder "${existing.title}" completed.` }
+      }
+
+      const [nextRow] = await sql`
+        INSERT INTO reminders (user_id, title, message, due_at, recurrence, source, metadata)
+        VALUES (
+          ${ctx.userId},
+          ${existing.title},
+          ${existing.message},
+          ${nextDue.toISOString()},
+          ${sql.json(existing.recurrence)},
+          ${existing.source},
+          ${existing.metadata ? sql.json(existing.metadata) : null}
+        )
+        RETURNING id
+      `
 
       return {
         success: true,

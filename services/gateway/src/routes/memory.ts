@@ -1,16 +1,15 @@
 import { Hono } from 'hono'
 import { MemoryService } from '@daemon/memory-service'
-import { getDb } from '@daemon/db'
-import { sql } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 import type { AuthEnv } from '../middleware/auth'
 
+const memoryService = new MemoryService(getSql())
 const memory = new Hono<AuthEnv>()
 
 memory.get('/v1/memory/profile', async (c) => {
   try {
     const userId = c.get('userId')
-    const service = new MemoryService(getDb())
-    const facts = await service.profile.getAll(userId)
+    const facts = await memoryService.profile.getAll(userId)
     return c.json({ facts })
   } catch (err) {
     console.error('Profile fetch error:', err)
@@ -21,8 +20,7 @@ memory.get('/v1/memory/profile', async (c) => {
 memory.get('/v1/memory/episodes', async (c) => {
   try {
     const userId = c.get('userId')
-    const service = new MemoryService(getDb())
-    const episodes = await service.episodic.getRecent(userId, 10)
+    const episodes = await memoryService.episodic.getRecent(userId, 10)
     return c.json({ episodes })
   } catch (err) {
     console.error('Episodes fetch error:', err)
@@ -33,8 +31,7 @@ memory.get('/v1/memory/episodes', async (c) => {
 memory.get('/v1/memory/workouts', async (c) => {
   try {
     const userId = c.get('userId')
-    const service = new MemoryService(getDb())
-    const workouts = await service.structured.query(userId, 'fitness', 'workout', 20)
+    const workouts = await memoryService.structured.query(userId, 'fitness', 'workout', 20)
     return c.json({ workouts })
   } catch (err) {
     console.error('Workouts fetch error:', err)
@@ -42,13 +39,12 @@ memory.get('/v1/memory/workouts', async (c) => {
   }
 })
 
-// Aggregated workout statistics
 memory.get('/v1/memory/workouts/stats', async (c) => {
   try {
     const userId = c.get('userId')
-    const db = getDb()
+    const sql = getSql()
 
-    const result = await db.execute(sql`
+    const [raw] = await sql`
       SELECT
         COUNT(*) as total_workouts,
         COALESCE(SUM((data->>'duration_min')::numeric), 0) as total_minutes,
@@ -60,9 +56,8 @@ memory.get('/v1/memory/workouts/stats', async (c) => {
       WHERE user_id = ${userId}
         AND skill_id = 'fitness'
         AND entity_type = 'workout'
-    `)
+    `
 
-    const raw = (result as unknown as Record<string, unknown>[])[0] ?? {}
     return c.json({
       stats: {
         totalWorkouts: Number(raw.total_workouts ?? 0),
@@ -82,14 +77,12 @@ memory.get('/v1/memory/workouts/stats', async (c) => {
   }
 })
 
-// Training plans
 memory.get('/v1/memory/training-plans', async (c) => {
   try {
     const userId = c.get('userId')
-    const service = new MemoryService(getDb())
     const [fitnessPlans, learningPlans] = await Promise.all([
-      service.structured.query(userId, 'fitness', 'training_plan', 5),
-      service.structured.query(userId, 'learning', 'training_plan', 5),
+      memoryService.structured.query(userId, 'fitness', 'training_plan', 5),
+      memoryService.structured.query(userId, 'learning', 'training_plan', 5),
     ])
     const plans = [...fitnessPlans, ...learningPlans]
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
@@ -100,12 +93,10 @@ memory.get('/v1/memory/training-plans', async (c) => {
   }
 })
 
-// Practice sessions (learning skill)
 memory.get('/v1/memory/practice-sessions', async (c) => {
   try {
     const userId = c.get('userId')
-    const service = new MemoryService(getDb())
-    const sessions = await service.structured.query(userId, 'learning', 'practice_session', 20)
+    const sessions = await memoryService.structured.query(userId, 'learning', 'practice_session', 20)
     return c.json({ sessions })
   } catch (err) {
     console.error('Practice sessions fetch error:', err)
@@ -116,9 +107,9 @@ memory.get('/v1/memory/practice-sessions', async (c) => {
 memory.get('/v1/memory/practice-sessions/stats', async (c) => {
   try {
     const userId = c.get('userId')
-    const db = getDb()
+    const sql = getSql()
 
-    const result = await db.execute(sql`
+    const [raw] = await sql`
       SELECT
         COUNT(*) as total_sessions,
         COALESCE(SUM((data->>'duration_min')::numeric), 0) as total_minutes,
@@ -127,9 +118,8 @@ memory.get('/v1/memory/practice-sessions/stats', async (c) => {
       WHERE user_id = ${userId}
         AND skill_id = 'learning'
         AND entity_type = 'practice_session'
-    `)
+    `
 
-    const raw = (result as unknown as Record<string, unknown>[])[0] ?? {}
     return c.json({
       stats: {
         totalSessions: Number(raw.total_sessions ?? 0),
@@ -143,6 +133,51 @@ memory.get('/v1/memory/practice-sessions/stats', async (c) => {
       stats: { totalSessions: 0, totalMinutes: 0, sessionsThisWeek: 0 },
       error: 'Failed to fetch practice stats',
     }, 500)
+  }
+})
+
+// PATCH /v1/memory/profile/:id — update a profile fact value
+memory.patch('/v1/memory/profile/:id', async (c) => {
+  try {
+    const userId = c.get('userId')
+    const id = c.req.param('id')
+    const body = await c.req.json<{ value?: string }>()
+
+    if (!body.value || !body.value.trim()) {
+      return c.json({ error: 'Value is required' }, 400)
+    }
+
+    const sql = getSql()
+    const [fact] = await sql`
+      UPDATE profile_memory SET value = ${body.value.trim()}, updated_at = now()
+      WHERE id = ${id} AND user_id = ${userId}
+      RETURNING id, category, key, value, confidence, source
+    `
+
+    if (!fact) {
+      return c.json({ error: 'Fact not found' }, 404)
+    }
+
+    return c.json({ fact })
+  } catch (err) {
+    console.error('Update profile fact error:', err)
+    return c.json({ error: 'Failed to update profile fact' }, 500)
+  }
+})
+
+// DELETE /v1/memory/profile/:id — delete a profile fact
+memory.delete('/v1/memory/profile/:id', async (c) => {
+  try {
+    const userId = c.get('userId')
+    const id = c.req.param('id')
+    const sql = getSql()
+
+    await sql`DELETE FROM profile_memory WHERE id = ${id} AND user_id = ${userId}`
+
+    return c.json({ success: true })
+  } catch (err) {
+    console.error('Delete profile fact error:', err)
+    return c.json({ error: 'Failed to delete profile fact' }, 500)
   }
 })
 

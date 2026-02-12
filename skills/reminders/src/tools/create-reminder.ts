@@ -1,5 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb, reminders } from '@daemon/db'
+import { getSql } from '@daemon/db'
 
 export const createReminder: ToolDefinition = {
   name: 'create_reminder',
@@ -39,24 +39,27 @@ export const createReminder: ToolDefinition = {
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as Record<string, unknown>
-    const db = getDb()
+    const sql = getSql()
 
     const dueAt = new Date(input.due_at as string)
     if (isNaN(dueAt.getTime())) {
       return { success: false, error: 'Invalid due_at date format. Use ISO 8601.' }
     }
 
-    const [row] = await db
-      .insert(reminders)
-      .values({
-        userId: ctx.userId,
-        title: input.title as string,
-        message: (input.message as string) ?? null,
-        dueAt,
-        recurrence: input.recurrence ? (input.recurrence as Record<string, unknown>) : null,
-        source: 'ai',
-      })
-      .returning({ id: reminders.id })
+    const recurrenceJson = input.recurrence ? JSON.stringify(input.recurrence) : null
+
+    const [row] = await sql`
+      INSERT INTO reminders (user_id, title, message, due_at, recurrence, source)
+      VALUES (
+        ${ctx.userId},
+        ${input.title as string},
+        ${(input.message as string) ?? null},
+        ${dueAt.toISOString()},
+        ${recurrenceJson ? sql`${recurrenceJson}::jsonb` : null},
+        'ai'
+      )
+      RETURNING id
+    `
 
     return {
       success: true,

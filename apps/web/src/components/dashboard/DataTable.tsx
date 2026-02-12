@@ -1,7 +1,5 @@
 import clsx from 'clsx'
 import { Card } from '../ui/Card'
-import { EmptyState } from '../ui/EmptyState'
-import { Table } from 'lucide-react'
 
 interface Column {
   key: string
@@ -74,15 +72,7 @@ export function DataTable({
         </h3>
       )}
 
-      {rows.length === 0 ? (
-        <div className="p-5">
-          <EmptyState
-            icon={<Table size={28} />}
-            title="No data"
-            description="No records to display."
-          />
-        </div>
-      ) : (
+      {rows.length === 0 ? null : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>

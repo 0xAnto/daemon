@@ -6,7 +6,6 @@
   "types": "src/index.ts",
   "dependencies": {
     "@daemon/shared": "workspace:*",
-    "@daemon/db": "workspace:*",
-    "@anthropic-ai/sdk": "^0.39.0"
+    "@daemon/db": "workspace:*"
   }
 }

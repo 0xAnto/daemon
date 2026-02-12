@@ -1,31 +1,23 @@
-const OPENAI_API_URL = 'https://api.openai.com/v1/embeddings'
+import OpenAI from 'openai'
+
 const MODEL = 'text-embedding-3-small'
 
 export async function generateEmbedding(text: string): Promise<number[]> {
-  const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) {
-    // Return zero vector as fallback when no API key is set
+  if (!process.env.OPENAI_API_KEY) {
     console.warn('OPENAI_API_KEY not set, returning zero vector for embedding')
     return new Array(1536).fill(0)
   }
 
-  const response = await fetch(OPENAI_API_URL, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  try {
+    const client = new OpenAI()
+    const response = await client.embeddings.create({
       model: MODEL,
-      input: text.slice(0, 8000), // Truncate to avoid token limits
-    }),
-  })
+      input: text.slice(0, 8000),
+    })
 
-  if (!response.ok) {
-    console.error('Embedding API error:', response.status, await response.text())
+    return response.data[0].embedding
+  } catch (err) {
+    console.error('Embedding API error:', err)
     return new Array(1536).fill(0)
   }
-
-  const data = await response.json() as { data: { embedding: number[] }[] }
-  return data.data[0].embedding
 }

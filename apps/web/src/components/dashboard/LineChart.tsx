@@ -10,8 +10,6 @@ import {
   type TooltipProps,
 } from 'recharts'
 import { Card } from '../ui/Card'
-import { EmptyState } from '../ui/EmptyState'
-import { BarChart3 } from 'lucide-react'
 
 interface LineChartComponentProps {
   title: string
@@ -61,13 +59,7 @@ export function LineChart({
     <Card className={clsx('flex flex-col', className)}>
       <h3 className="text-sm font-medium text-zinc-300 mb-4">{title}</h3>
 
-      {!hasData ? (
-        <EmptyState
-          icon={<BarChart3 size={32} />}
-          title="No data yet"
-          description="Data will appear here once activity is tracked."
-        />
-      ) : (
+      {!hasData ? null : (
         <div style={{ width: '100%', height }}>
           <ResponsiveContainer>
             <RechartsLineChart

@@ -1,6 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb, profileMemory, skillData } from '@daemon/db'
-import { eq, and, desc } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 
 export const getLearningPlan: ToolDefinition = {
   name: 'get_learning_plan',
@@ -20,23 +19,23 @@ export const getLearningPlan: ToolDefinition = {
   skillId: 'learning',
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
-    const db = getDb()
-    const { getRawSql } = await import('@daemon/db/src/client')
-    const sql = getRawSql()
+    const sql = getSql()
 
     const [facts, allPlans, activePlansResult] = await Promise.all([
-      db.select().from(profileMemory).where(eq(profileMemory.userId, ctx.userId)),
-      db.select()
-        .from(skillData)
-        .where(
-          and(
-            eq(skillData.userId, ctx.userId),
-            eq(skillData.skillId, 'learning'),
-            eq(skillData.entityType, 'training_plan'),
-          ),
-        )
-        .orderBy(desc(skillData.createdAt))
-        .limit(5),
+      sql`
+        SELECT category, key, value
+        FROM profile_memory
+        WHERE user_id = ${ctx.userId}
+      `,
+      sql`
+        SELECT id, data, created_at
+        FROM skill_data
+        WHERE user_id = ${ctx.userId}
+          AND skill_id = 'learning'
+          AND entity_type = 'training_plan'
+        ORDER BY created_at DESC
+        LIMIT 5
+      `,
       sql`
         SELECT id, data->>'name' as name, data->>'goal' as goal, data->>'weeks' as weeks
         FROM skill_data

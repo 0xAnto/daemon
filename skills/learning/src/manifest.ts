@@ -2,8 +2,6 @@ import type { SkillManifest } from '@daemon/shared'
 import { saveLearningPlan } from './tools/save-learning-plan'
 import { getLearningPlan } from './tools/get-learning-plan'
 import { logPractice } from './tools/log-practice'
-import { updateProfile } from './tools/update-profile'
-import { removeProfile } from './tools/remove-profile'
 import { LEARNING_SYSTEM_PROMPT } from './prompts'
 
 export const learningManifest: SkillManifest = {
@@ -20,7 +18,7 @@ export const learningManifest: SkillManifest = {
     modelTier: 'standard',
   },
 
-  tools: [saveLearningPlan, getLearningPlan, logPractice, updateProfile, removeProfile],
+  tools: [saveLearningPlan, getLearningPlan, logPractice],
 
   memorySchema: {
     entityTypes: [

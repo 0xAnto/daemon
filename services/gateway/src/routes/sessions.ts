@@ -1,6 +1,5 @@
 import { Hono } from 'hono'
-import { getDb, messages } from '@daemon/db'
-import { sql } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 import type { AuthEnv } from '../middleware/auth'
 
 const sessions = new Hono<AuthEnv>()
@@ -9,22 +8,30 @@ const sessions = new Hono<AuthEnv>()
 sessions.get('/v1/sessions', async (c) => {
   try {
     const userId = c.get('userId')
-    const db = getDb()
+    const sql = getSql()
 
-    const result = await db.execute(sql`
+    const result = await sql`
       SELECT
-        session_id,
-        MAX(created_at) as last_message_at,
-        COUNT(*) as message_count,
-        (SELECT content FROM messages m2
-         WHERE m2.session_id = m.session_id AND m2.role = 'user'
-         ORDER BY m2.created_at ASC LIMIT 1) as first_message
-      FROM messages m
-      WHERE user_id = ${userId}
-      GROUP BY session_id
-      ORDER BY MAX(created_at) DESC
+        s.id as session_id,
+        s.title,
+        s.last_activity as last_message_at,
+        s.created_at,
+        COALESCE(m.message_count, 0) as message_count,
+        m.first_message
+      FROM sessions s
+      LEFT JOIN LATERAL (
+        SELECT
+          COUNT(*) as message_count,
+          (SELECT content FROM messages m2
+           WHERE m2.session_id = s.id AND m2.role = 'user'
+           ORDER BY m2.created_at ASC LIMIT 1) as first_message
+        FROM messages
+        WHERE messages.session_id = s.id
+      ) m ON true
+      WHERE s.user_id = ${userId}
+      ORDER BY s.last_activity DESC
       LIMIT 50
-    `)
+    `
 
     return c.json({ sessions: result })
   } catch (err) {
@@ -34,28 +41,23 @@ sessions.get('/v1/sessions', async (c) => {
 })
 
 // Get or create the active session for the user's main chat
-// MUST be before :sessionId route so "active" isn't captured as a param
 sessions.get('/v1/sessions/active', async (c) => {
   try {
     const userId = c.get('userId')
-    const db = getDb()
+    const sql = getSql()
 
-    // Find the most recent session
-    const result = await db.execute(sql`
-      SELECT session_id, MAX(created_at) as last_message_at
-      FROM messages
+    const result = await sql`
+      SELECT id as session_id, last_activity as last_message_at
+      FROM sessions
       WHERE user_id = ${userId}
-      GROUP BY session_id
-      ORDER BY MAX(created_at) DESC
+      ORDER BY last_activity DESC
       LIMIT 1
-    `)
+    `
 
-    const rows = result as unknown as { session_id: string; last_message_at: string }[]
-    if (rows.length > 0) {
-      return c.json({ sessionId: rows[0].session_id })
+    if (result.length > 0) {
+      return c.json({ sessionId: result[0].session_id })
     }
 
-    // No existing session — create one
     const { randomUUID } = await import('crypto')
     const sessionId = randomUUID()
     return c.json({ sessionId })
@@ -71,15 +73,14 @@ sessions.get('/v1/sessions/:sessionId/messages', async (c) => {
   try {
     const userId = c.get('userId')
     const sessionId = c.req.param('sessionId')
-    const db = getDb()
+    const sql = getSql()
 
-    const result = await db
-      .select()
-      .from(messages)
-      .where(
-        sql`${messages.userId} = ${userId} AND ${messages.sessionId} = ${sessionId}`
-      )
-      .orderBy(messages.createdAt)
+    const result = await sql`
+      SELECT id, user_id, session_id, role, content, skill_id, token_count, created_at
+      FROM messages
+      WHERE user_id = ${userId} AND session_id = ${sessionId}
+      ORDER BY created_at ASC
+    `
 
     return c.json({ messages: result })
   } catch (err) {
@@ -88,15 +89,63 @@ sessions.get('/v1/sessions/:sessionId/messages', async (c) => {
   }
 })
 
-// Create a new session (returns a new session ID)
+// Create a new session (accepts client-provided id)
 sessions.post('/v1/sessions', async (c) => {
   try {
+    const userId = c.get('userId')
+    const body = await c.req.json<{ id?: string }>().catch(() => ({})) as { id?: string }
+    const sql = getSql()
+
     const { randomUUID } = await import('crypto')
-    const sessionId = randomUUID()
+    const sessionId = body.id ?? randomUUID()
+
+    await sql`
+      INSERT INTO sessions (id, user_id)
+      VALUES (${sessionId}, ${userId})
+      ON CONFLICT (id) DO NOTHING
+    `
+
     return c.json({ sessionId })
   } catch (err) {
     console.error('Session create error:', err)
     return c.json({ error: 'Failed to create session' }, 500)
+  }
+})
+
+// Update session title
+sessions.patch('/v1/sessions/:id', async (c) => {
+  try {
+    const userId = c.get('userId')
+    const id = c.req.param('id')
+    const body = await c.req.json<{ title: string }>()
+    const sql = getSql()
+
+    await sql`
+      UPDATE sessions SET title = ${body.title}
+      WHERE id = ${id} AND user_id = ${userId}
+    `
+
+    return c.json({ success: true })
+  } catch (err) {
+    console.error('Session update error:', err)
+    return c.json({ error: 'Failed to update session' }, 500)
+  }
+})
+
+// Delete a session and its messages
+sessions.delete('/v1/sessions/:id', async (c) => {
+  try {
+    const userId = c.get('userId')
+    const id = c.req.param('id')
+    const sql = getSql()
+
+    await sql`DELETE FROM messages WHERE session_id = ${id} AND user_id = ${userId}`
+    await sql`DELETE FROM sessions WHERE id = ${id} AND user_id = ${userId}`
+
+    return c.json({ success: true })
+  } catch (err) {
+    console.error('Session delete error:', err)
+    return c.json({ error: 'Failed to delete session' }, 500)
   }
 })
 

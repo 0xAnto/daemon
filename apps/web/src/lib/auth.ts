@@ -10,7 +10,9 @@ interface AuthContextValue {
   isAuthenticated: boolean
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string, name: string) => Promise<void>
+  loginWithGoogle: (credential: string) => Promise<void>
   logout: () => Promise<void>
+  updateUser: (user: AuthUser) => void
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -51,6 +53,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(result.user)
   }, [])
 
+  const loginWithGoogle = useCallback(async (credential: string) => {
+    const result = await api.loginWithGoogle(credential)
+    localStorage.setItem('daemon_token', result.token)
+    setToken(result.token)
+    setUser(result.user)
+  }, [])
+
+  const updateUser = useCallback((u: AuthUser) => {
+    setUser(u)
+  }, [])
+
   const logout = useCallback(async () => {
     try {
       await api.logout()
@@ -69,7 +82,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isAuthenticated: !!user && !!token,
     login,
     register,
+    loginWithGoogle,
     logout,
+    updateUser,
   }
 
   return createElement(AuthContext.Provider, { value }, children)

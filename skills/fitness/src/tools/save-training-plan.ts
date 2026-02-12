@@ -1,5 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb, skillData } from '@daemon/db'
+import { getSql } from '@daemon/db'
 
 export const saveTrainingPlan: ToolDefinition = {
   name: 'save_training_plan',
@@ -66,7 +66,7 @@ export const saveTrainingPlan: ToolDefinition = {
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as Record<string, unknown>
-    const db = getDb()
+    const sql = getSql()
 
     const planData: Record<string, unknown> = {
       name: input.name,
@@ -80,8 +80,6 @@ export const saveTrainingPlan: ToolDefinition = {
     }
 
     // Deactivate any existing active plans
-    const { getRawSql } = await import('@daemon/db/src/client')
-    const sql = getRawSql()
     await sql`
       UPDATE skill_data
       SET data = jsonb_set(data, '{active}', 'false')
@@ -91,15 +89,11 @@ export const saveTrainingPlan: ToolDefinition = {
         AND (data->>'active')::boolean = true
     `
 
-    const [row] = await db
-      .insert(skillData)
-      .values({
-        userId: ctx.userId,
-        skillId: 'fitness',
-        entityType: 'training_plan',
-        data: planData,
-      })
-      .returning({ id: skillData.id })
+    const [row] = await sql`
+      INSERT INTO skill_data (user_id, skill_id, entity_type, data)
+      VALUES (${ctx.userId}, 'fitness', 'training_plan', ${sql.json(planData as Record<string, any>)})
+      RETURNING id
+    `
 
     return {
       success: true,

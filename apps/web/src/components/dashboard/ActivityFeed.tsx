@@ -1,6 +1,5 @@
 import clsx from 'clsx'
 import { Card } from '../ui/Card'
-import { EmptyState } from '../ui/EmptyState'
 import {
   Activity,
   Dumbbell,
@@ -83,13 +82,7 @@ export function ActivityFeed({
         <h3 className="text-sm font-medium text-zinc-300 mb-4">{title}</h3>
       )}
 
-      {items.length === 0 ? (
-        <EmptyState
-          icon={<Activity size={28} />}
-          title="No activity"
-          description="Your recent activity will appear here."
-        />
-      ) : (
+      {items.length === 0 ? null : (
         <div className="flex flex-col">
           {displayItems.map((item, i) => {
             const IconComponent = item.icon

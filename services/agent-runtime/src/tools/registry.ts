@@ -13,14 +13,22 @@ export class ToolRegistry {
     this.skillTools.set(manifest.id, toolNames)
   }
 
+  registerTool(tool: ToolDefinition): void {
+    this.tools.set(tool.name, tool)
+    const existing = this.skillTools.get(tool.skillId) ?? []
+    existing.push(tool.name)
+    this.skillTools.set(tool.skillId, existing)
+  }
+
   getTool(name: string): ToolDefinition | undefined {
     return this.tools.get(name)
   }
 
-  /** Get LLM-formatted tool definitions for a set of skills */
+  /** Get LLM-formatted tool definitions for a set of skills (always includes _system tools) */
   getToolDefsForSkills(skillIds: string[]): LLMToolDef[] {
     const defs: LLMToolDef[] = []
-    for (const skillId of skillIds) {
+    const allSkillIds = [...new Set([...skillIds, '_system', '_shared'])]
+    for (const skillId of allSkillIds) {
       const names = this.skillTools.get(skillId) ?? []
       for (const name of names) {
         const tool = this.tools.get(name)

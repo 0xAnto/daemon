@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { getComponent } from './registry'
 import { AlertTriangle } from 'lucide-react'
@@ -71,17 +71,43 @@ function MissingComponent({ name, id }: { name: string; id?: string }) {
 // Layout Renderers
 // ---------------------------------------------------------------------------
 
+function renderChildren(
+  children: (ComponentNode | LayoutNode)[],
+  data?: Record<string, unknown>,
+): { elements: ReactNode[]; hasVisible: boolean } {
+  const elements: ReactNode[] = []
+  let hasVisible = false
+  for (let i = 0; i < children.length; i++) {
+    const el = <DynamicRenderer key={getKey(children[i], i)} schema={children[i]} data={data} />
+    elements.push(el)
+    // Check if this child would render (has data or static content)
+    const child = children[i]
+    if (isComponentNode(child)) {
+      const componentData = data?.[child.id]
+      const hasData = componentData !== undefined && componentData !== null
+      const hasStaticContent = Object.keys(child.props || {}).some(
+        (k) => child.props[k] !== undefined && child.props[k] !== null && child.props[k] !== 0 && child.props[k] !== ''
+      )
+      if (hasData || hasStaticContent) hasVisible = true
+    } else {
+      // Layout nodes — assume visible (they'll self-collapse if empty)
+      hasVisible = true
+    }
+  }
+  return { elements, hasVisible }
+}
+
 function renderStack(
   node: LayoutNode,
   data?: Record<string, unknown>,
 ) {
   const gap = (node.props?.gap as string) || 'gap-4'
+  const { elements, hasVisible } = renderChildren(node.children, data)
+  if (!hasVisible) return null
 
   return (
     <div className={clsx('flex flex-col', gap)}>
-      {node.children.map((child, i) => (
-        <DynamicRenderer key={getKey(child, i)} schema={child} data={data} />
-      ))}
+      {elements}
     </div>
   )
 }
@@ -91,6 +117,8 @@ function renderRow(
   data?: Record<string, unknown>,
 ) {
   const gap = (node.props?.gap as string) || 'gap-4'
+  const { elements, hasVisible } = renderChildren(node.children, data)
+  if (!hasVisible) return null
 
   return (
     <div className={clsx('flex flex-col md:flex-row', gap)}>
@@ -118,11 +146,12 @@ function renderGrid(
           ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
           : `grid-cols-1 sm:grid-cols-2 lg:grid-cols-${Math.min(columns, 6)}`
 
+  const { elements, hasVisible } = renderChildren(node.children, data)
+  if (!hasVisible) return null
+
   return (
     <div className={clsx('grid', colClass, gap)}>
-      {node.children.map((child, i) => (
-        <DynamicRenderer key={getKey(child, i)} schema={child} data={data} />
-      ))}
+      {elements}
     </div>
   )
 }
@@ -237,6 +266,16 @@ export function DynamicRenderer({
 
     // Merge schema props with any external data scoped to this component's id
     const componentData = data?.[schema.id]
+    const hasData = componentData !== undefined && componentData !== null
+    const hasStaticContent = Object.keys(schema.props || {}).some(
+      (k) => schema.props[k] !== undefined && schema.props[k] !== null && schema.props[k] !== 0 && schema.props[k] !== ''
+    )
+
+    // If component has no data and no meaningful static props, don't render
+    if (!hasData && !hasStaticContent) {
+      return null
+    }
+
     const mergedProps = {
       ...schema.props,
       ...(typeof componentData === 'object' && componentData !== null
@@ -244,7 +283,11 @@ export function DynamicRenderer({
         : {}),
     }
 
-    return <Component {...mergedProps} />
+    return (
+      <div className="component-enter">
+        <Component {...mergedProps} />
+      </div>
+    )
   }
 
   // LayoutNode — render based on type

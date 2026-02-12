@@ -1,6 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb, profileMemory, skillData } from '@daemon/db'
-import { eq, and, desc } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 
 export const getPlan: ToolDefinition = {
   name: 'get_plan',
@@ -20,34 +19,32 @@ export const getPlan: ToolDefinition = {
   skillId: 'fitness',
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
-    const db = getDb()
-    const { getRawSql } = await import('@daemon/db/src/client')
-    const sql = getRawSql()
+    const sql = getSql()
 
     const [facts, recentWorkouts, allPlans, activePlansResult] = await Promise.all([
-      db.select().from(profileMemory).where(eq(profileMemory.userId, ctx.userId)),
-      db.select()
-        .from(skillData)
-        .where(
-          and(
-            eq(skillData.userId, ctx.userId),
-            eq(skillData.skillId, 'fitness'),
-            eq(skillData.entityType, 'workout'),
-          ),
-        )
-        .orderBy(desc(skillData.createdAt))
-        .limit(5),
-      db.select()
-        .from(skillData)
-        .where(
-          and(
-            eq(skillData.userId, ctx.userId),
-            eq(skillData.skillId, 'fitness'),
-            eq(skillData.entityType, 'training_plan'),
-          ),
-        )
-        .orderBy(desc(skillData.createdAt))
-        .limit(5),
+      sql`
+        SELECT category, key, value
+        FROM profile_memory
+        WHERE user_id = ${ctx.userId}
+      `,
+      sql`
+        SELECT id, data, created_at
+        FROM skill_data
+        WHERE user_id = ${ctx.userId}
+          AND skill_id = 'fitness'
+          AND entity_type = 'workout'
+        ORDER BY created_at DESC
+        LIMIT 5
+      `,
+      sql`
+        SELECT id, data, created_at
+        FROM skill_data
+        WHERE user_id = ${ctx.userId}
+          AND skill_id = 'fitness'
+          AND entity_type = 'training_plan'
+        ORDER BY created_at DESC
+        LIMIT 5
+      `,
       sql`
         SELECT id, data->>'name' as name, data->>'goal' as goal, data->>'weeks' as weeks
         FROM skill_data
@@ -70,7 +67,7 @@ export const getPlan: ToolDefinition = {
 
     const workoutItems = recentWorkouts.map((w) => ({
       ...(w.data as Record<string, unknown>),
-      createdAt: w.createdAt,
+      createdAt: w.created_at,
     }))
 
     // Get active training plan if any

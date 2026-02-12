@@ -1,6 +1,5 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getDb, skillData } from '@daemon/db'
-import { eq, and, desc } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 
 export const getProgress: ToolDefinition = {
   name: 'get_progress',
@@ -28,26 +27,23 @@ export const getProgress: ToolDefinition = {
   riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = (params ?? {}) as Record<string, unknown>
-    const db = getDb()
+    const sql = getSql()
 
-    const workouts = await db
-      .select()
-      .from(skillData)
-      .where(
-        and(
-          eq(skillData.userId, ctx.userId),
-          eq(skillData.skillId, 'fitness'),
-          eq(skillData.entityType, 'workout'),
-        ),
-      )
-      .orderBy(desc(skillData.createdAt))
-      .limit(20)
+    const workouts = await sql`
+      SELECT id, data, created_at
+      FROM skill_data
+      WHERE user_id = ${ctx.userId}
+        AND skill_id = 'fitness'
+        AND entity_type = 'workout'
+      ORDER BY created_at DESC
+      LIMIT 20
+    `
 
     type WorkoutItem = Record<string, unknown> & { id: string; createdAt: Date }
     const items: WorkoutItem[] = workouts.map((w) => ({
-      id: w.id,
+      id: w.id as string,
       ...(w.data as Record<string, unknown>),
-      createdAt: w.createdAt,
+      createdAt: w.created_at as Date,
     }))
 
     const workoutType = input.workout_type ?? 'all'

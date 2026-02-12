@@ -24,6 +24,17 @@ export function ChatInput({ onSend, disabled = false }: ChatInputProps) {
     textareaRef.current?.focus()
   }, [])
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (disabled || document.activeElement?.tagName === 'TEXTAREA') return
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        textareaRef.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [disabled])
+
   const handleSubmit = () => {
     if (!value.trim() || disabled) return
     onSend(value)

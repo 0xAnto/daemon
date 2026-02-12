@@ -42,9 +42,9 @@ Gateway imports runtime and memory directly — no microservices, no message bus
 - **Runtime**: Bun
 - **Web framework**: Hono (SSE streaming via `hono/streaming`)
 - **Database**: PostgreSQL 16 + pgvector (Docker: `pgvector/pgvector:pg16`)
-- **ORM**: Drizzle ORM for schema, raw SQL (`postgres` driver) for vector queries
-- **LLM**: OpenRouter API (`arcee-ai/trinity-large-preview:free`) — OpenAI-compatible chat completions
-- **Embeddings**: OpenAI `text-embedding-3-small` (1536d) — optional, falls back to zero vectors
+- **Database access**: Raw parameterized SQL via `postgres` tagged templates (single connection pool)
+- **LLM**: OpenAI Responses API (`gpt-4.1-mini`) via `openai` npm package
+- **Embeddings**: OpenAI `text-embedding-3-small` (1536d) via SDK — optional, falls back to zero vectors
 - **Cache**: Redis 7 (Docker, not yet used in MVP)
 
 ### Frontend
@@ -69,8 +69,7 @@ cd apps/web && npx tsc --noEmit  # Type check frontend
 
 ## Environment Variables (.env)
 ```
-OPENROUTER_API_KEY=sk-or-...  # Required — LLM calls
-OPENAI_API_KEY=sk-...         # Optional — embeddings (zero vector fallback if missing)
+OPENAI_API_KEY=sk-...         # Required — LLM calls + embeddings (zero vector fallback for embeddings if missing)
 DATABASE_URL=postgres://daemon:daemon@localhost:5432/daemon  # Default works with docker-compose
 ```
 
@@ -171,12 +170,13 @@ The `useChat()` hook in `apps/web/src/lib/use-chat.ts` handles the full SSE life
 ### Hono Typed Context
 Auth middleware uses `createMiddleware<AuthEnv>` and routes use `new Hono<AuthEnv>()` so `c.get('userId')` is type-safe. See `services/gateway/src/middleware/auth.ts`.
 
-### OpenAI-Compatible Provider
-`OpenRouterProvider` in `services/agent-runtime/src/llm/provider.ts` handles:
-- Converting internal `ChatMessage`/`ContentBlock` format to OpenAI messages
-- SSE stream parsing (ReadableStream → ChatChunk events)
-- Tool calls: OpenAI-format `tool_calls` on assistant messages, `role: "tool"` for results
-- Assistant messages must always include `content: ""` even when empty
+### OpenAI Responses API Provider
+`OpenAIProvider` in `services/agent-runtime/src/llm/provider.ts` handles:
+- Converting internal `ChatMessage`/`ContentBlock` format to Responses API `input` items
+- System prompt via `role: 'developer'` (Responses API equivalent of `system`)
+- Tool definitions: `{ type: 'function', name, description, parameters }` (flat, not wrapped)
+- Streaming events: `response.output_text.delta`, `response.output_item.added`, `response.function_call_arguments.delta/done`, `response.completed`
+- Tool loop: function_call items + function_call_output items appended to input for re-call
 
 ### Memory Retrieval
 Episodic search uses hybrid scoring: `semantic_similarity * 0.5 + recency_decay * 0.3 + importance * 0.2`. Falls back to recency+importance only when embeddings are missing.
@@ -186,9 +186,7 @@ The web app at port 5173 proxies all `/v1/*` and `/health` requests to the backe
 
 ## Gotchas
 - Session IDs must be UUIDs (not ULIDs) — `messages.session_id` is `uuid` type in PostgreSQL
-- Drizzle `customType` for pgvector: `fromDriver` must accept `unknown`, not `string`
 - JSONB spread in TypeScript needs explicit `Record<string, unknown>` type alias for property access
-- OpenRouter free models support tool calling — don't skip sending tools
 - Demo user ID: `00000000-0000-0000-0000-000000000001` (hardcoded in stub auth)
 - Frontend `@import` must precede `@tailwind` directives in CSS
 - CORS is configured for `localhost:5173` (Vite) and `localhost:3000` (API)

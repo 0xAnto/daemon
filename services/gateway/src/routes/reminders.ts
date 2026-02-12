@@ -1,43 +1,44 @@
 import { Hono } from 'hono'
-import { getDb, reminders } from '@daemon/db'
-import { eq, and, desc } from 'drizzle-orm'
+import { getSql } from '@daemon/db'
 import type { AuthEnv } from '../middleware/auth'
 
 const remindersRoutes = new Hono<AuthEnv>()
 
-// List reminders (optional status filter)
 remindersRoutes.get('/v1/reminders', async (c) => {
   const userId = c.get('userId')
   const status = c.req.query('status')
-  const db = getDb()
+  const sql = getSql()
 
-  const conditions = [eq(reminders.userId, userId)]
-  if (status) {
-    conditions.push(eq(reminders.status, status))
-  }
-
-  const rows = await db
-    .select()
-    .from(reminders)
-    .where(and(...conditions))
-    .orderBy(desc(reminders.dueAt))
-    .limit(50)
+  const rows = status
+    ? await sql`
+        SELECT id, title, message, due_at, recurrence, status, source, created_at
+        FROM reminders
+        WHERE user_id = ${userId} AND status = ${status}
+        ORDER BY due_at DESC
+        LIMIT 50
+      `
+    : await sql`
+        SELECT id, title, message, due_at, recurrence, status, source, created_at
+        FROM reminders
+        WHERE user_id = ${userId}
+        ORDER BY due_at DESC
+        LIMIT 50
+      `
 
   return c.json({
-    reminders: rows.map((r) => ({
+    reminders: rows.map((r: any) => ({
       id: r.id,
       title: r.title,
       message: r.message,
-      dueAt: r.dueAt.toISOString(),
+      dueAt: new Date(r.due_at).toISOString(),
       recurrence: r.recurrence,
       status: r.status,
       source: r.source,
-      createdAt: r.createdAt.toISOString(),
+      createdAt: new Date(r.created_at).toISOString(),
     })),
   })
 })
 
-// Create reminder
 remindersRoutes.post('/v1/reminders', async (c) => {
   const userId = c.get('userId')
   const body = await c.req.json<{
@@ -56,23 +57,18 @@ remindersRoutes.post('/v1/reminders', async (c) => {
     return c.json({ error: 'Invalid dueAt date format' }, 400)
   }
 
-  const db = getDb()
-  const [row] = await db
-    .insert(reminders)
-    .values({
-      userId,
-      title: body.title,
-      message: body.message ?? null,
-      dueAt,
-      recurrence: body.recurrence ?? null,
-      source: 'user',
-    })
-    .returning()
+  const sql = getSql()
+  const recurrence = body.recurrence ? JSON.stringify(body.recurrence) : null
 
-  return c.json({ reminder: { ...row, dueAt: row.dueAt.toISOString(), createdAt: row.createdAt.toISOString() } }, 201)
+  const [row] = await sql`
+    INSERT INTO reminders (user_id, title, message, due_at, recurrence, source)
+    VALUES (${userId}, ${body.title}, ${body.message ?? null}, ${dueAt}, ${recurrence}::jsonb, 'user')
+    RETURNING id, title, message, due_at, recurrence, status, source, created_at
+  `
+
+  return c.json({ reminder: { ...row, dueAt: new Date(row.due_at).toISOString(), createdAt: new Date(row.created_at).toISOString() } }, 201)
 })
 
-// Update reminder status
 remindersRoutes.patch('/v1/reminders/:id', async (c) => {
   const userId = c.get('userId')
   const id = c.req.param('id')
@@ -82,32 +78,30 @@ remindersRoutes.patch('/v1/reminders/:id', async (c) => {
     return c.json({ error: 'status is required' }, 400)
   }
 
-  const db = getDb()
-  const [updated] = await db
-    .update(reminders)
-    .set({ status: body.status, updatedAt: new Date() })
-    .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
-    .returning({ id: reminders.id })
+  const sql = getSql()
+  const result = await sql`
+    UPDATE reminders SET status = ${body.status}, updated_at = now()
+    WHERE id = ${id} AND user_id = ${userId}
+    RETURNING id
+  `
 
-  if (!updated) {
+  if (!result.length) {
     return c.json({ error: 'Reminder not found' }, 404)
   }
 
   return c.json({ success: true })
 })
 
-// Delete reminder
 remindersRoutes.delete('/v1/reminders/:id', async (c) => {
   const userId = c.get('userId')
   const id = c.req.param('id')
-  const db = getDb()
+  const sql = getSql()
 
-  const [deleted] = await db
-    .delete(reminders)
-    .where(and(eq(reminders.id, id), eq(reminders.userId, userId)))
-    .returning({ id: reminders.id })
+  const result = await sql`
+    DELETE FROM reminders WHERE id = ${id} AND user_id = ${userId} RETURNING id
+  `
 
-  if (!deleted) {
+  if (!result.length) {
     return c.json({ error: 'Reminder not found' }, 404)
   }
 

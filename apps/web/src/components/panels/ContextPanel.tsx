@@ -1,23 +1,61 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Target, TrendingUp, Flame, Activity, ChevronRight } from 'lucide-react'
 import clsx from 'clsx'
 import { api } from '@/lib/api'
 import { TrainingPlanView } from '@/components/fitness/TrainingPlanView'
 import type { ProfileFact, WorkoutRecord, TrainingPlan } from '@/types'
 
+interface ContextPanelInitialData {
+  workoutStats: Record<string, unknown>
+  recentWorkouts: WorkoutRecord[]
+  trainingPlans: TrainingPlan[]
+  profile: ProfileFact[]
+}
+
 interface ContextPanelProps {
   className?: string
   refreshKey?: number
+  initialData?: ContextPanelInitialData
 }
 
-export function ContextPanel({ className, refreshKey }: ContextPanelProps) {
-  const [stats, setStats] = useState<Record<string, unknown>>({})
-  const [goals, setGoals] = useState<ProfileFact[]>([])
-  const [recentWorkouts, setRecentWorkouts] = useState<WorkoutRecord[]>([])
-  const [plans, setPlans] = useState<TrainingPlan[]>([])
-  const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null)
+export function ContextPanel({ className, refreshKey, initialData }: ContextPanelProps) {
+  const [stats, setStats] = useState<Record<string, unknown>>(initialData?.workoutStats ?? {})
+  const [goals, setGoals] = useState<ProfileFact[]>(() => {
+    if (!initialData?.profile) return []
+    return initialData.profile.filter((f) => f.category === 'goals' && f.value.trim() !== '')
+  })
+  const [recentWorkouts, setRecentWorkouts] = useState<WorkoutRecord[]>(() => {
+    if (!initialData?.recentWorkouts) return []
+    return initialData.recentWorkouts.slice(0, 5).reverse()
+  })
+  const [plans, setPlans] = useState<TrainingPlan[]>(() => {
+    if (!initialData?.trainingPlans) return []
+    return sortPlans(initialData.trainingPlans)
+  })
+  const [expandedPlanId, setExpandedPlanId] = useState<string | null>(() => {
+    if (!initialData?.trainingPlans) return null
+    const sorted = sortPlans(initialData.trainingPlans)
+    return sorted.find((p) => p.data?.active)?.id ?? null
+  })
+  const hasInitialData = useRef(!!initialData)
 
+  // Populate from initial data when it arrives async
   useEffect(() => {
+    if (initialData && !hasInitialData.current) {
+      setStats(initialData.workoutStats)
+      setGoals(initialData.profile.filter((f) => f.category === 'goals' && f.value.trim() !== ''))
+      setRecentWorkouts(initialData.recentWorkouts.slice(0, 5).reverse())
+      const sorted = sortPlans(initialData.trainingPlans)
+      setPlans(sorted)
+      const firstActive = sorted.find((p) => p.data?.active)
+      if (firstActive) setExpandedPlanId(firstActive.id)
+      hasInitialData.current = true
+    }
+  }, [initialData])
+
+  // Refetch on refreshKey change, skip initial mount if we have initial data
+  useEffect(() => {
+    if (refreshKey === 0 && hasInitialData.current) return
     api.getWorkoutStats().then(setStats).catch(() => {})
     api.getProfile().then((facts) => {
       setGoals(facts.filter((f) => f.category === 'goals' && f.value.trim() !== ''))
@@ -26,15 +64,8 @@ export function ContextPanel({ className, refreshKey }: ContextPanelProps) {
       setRecentWorkouts(w.slice(-5).reverse())
     }).catch(() => {})
     api.getTrainingPlans().then((fetched) => {
-      // Sort: active plans first, then by date
-      const sorted = fetched.sort((a, b) => {
-        const aActive = a.data?.active ? 1 : 0
-        const bActive = b.data?.active ? 1 : 0
-        if (aActive !== bActive) return bActive - aActive
-        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      })
+      const sorted = sortPlans(fetched)
       setPlans(sorted)
-      // Auto-expand the first active plan
       const firstActive = sorted.find((p) => p.data?.active)
       if (firstActive) setExpandedPlanId(firstActive.id)
     }).catch(() => {})
@@ -96,11 +127,7 @@ export function ContextPanel({ className, refreshKey }: ContextPanelProps) {
               )
             })}
           </div>
-        ) : (
-          <p className="text-xs text-zinc-600 italic">
-            Ask Daemon to create a training plan for you.
-          </p>
-        )}
+        ) : null}
       </div>
 
       {/* Goals */}
@@ -120,11 +147,7 @@ export function ContextPanel({ className, refreshKey }: ContextPanelProps) {
               </div>
             ))}
           </div>
-        ) : (
-          <p className="text-xs text-zinc-600 italic">
-            Tell Daemon about your goals to see them here.
-          </p>
-        )}
+        ) : null}
       </div>
 
       {/* Recent activity */}
@@ -149,12 +172,19 @@ export function ContextPanel({ className, refreshKey }: ContextPanelProps) {
               </div>
             ))}
           </div>
-        ) : (
-          <p className="text-xs text-zinc-600 italic">No workouts yet.</p>
-        )}
+        ) : null}
       </div>
     </div>
   )
+}
+
+function sortPlans(plans: TrainingPlan[]): TrainingPlan[] {
+  return [...plans].sort((a, b) => {
+    const aActive = a.data?.active ? 1 : 0
+    const bActive = b.data?.active ? 1 : 0
+    if (aActive !== bActive) return bActive - aActive
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  })
 }
 
 function StatRow({ icon: Icon, label, value }: { icon: typeof Activity; label: string; value: string }) {

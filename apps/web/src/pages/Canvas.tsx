@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { api } from '@/lib/api'
+import { useUIState } from '@/lib/use-ui-state'
 import { DynamicRenderer } from '@/components/registry/DynamicRenderer'
 import {
   fitnessSchema,
@@ -348,7 +349,9 @@ export default function Canvas() {
     }).catch(() => {})
   }, [skillId])
 
-  const schema = skillId ? schemaMap[skillId] : undefined
+  const staticSchema = skillId ? schemaMap[skillId] : undefined
+  const { schema: dynamicSchema } = useUIState(staticSchema ?? null)
+  const schema = dynamicSchema ?? staticSchema
 
   return (
     <div className="flex h-full flex-col bg-zinc-950">
@@ -384,9 +387,14 @@ export default function Canvas() {
             schema={schema}
             data={skillData}
           />
-        ) : (
-          <div className="flex items-center justify-center h-full text-zinc-500 text-sm">
-            No dashboard available for this skill yet.
+        ) : null}
+
+        {/* Welcome state when no data populated yet */}
+        {(!schema || Object.keys(skillData).length === 0) && (
+          <div className="flex items-center justify-center h-full">
+            <p className="text-sm text-zinc-600">
+              Start chatting with Daemon to build your dashboard.
+            </p>
           </div>
         )}
       </div>

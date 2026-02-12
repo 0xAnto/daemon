@@ -12,8 +12,8 @@ const SESSION_KEY = 'daemon_session_id'
 export function useChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
-  const [sessionId, setSessionId] = useState<string | undefined>(() => {
-    return localStorage.getItem(SESSION_KEY) ?? undefined
+  const [sessionId, setSessionId] = useState<string>(() => {
+    return localStorage.getItem(SESSION_KEY) ?? crypto.randomUUID()
   })
   const [isLoadingHistory, setIsLoadingHistory] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
@@ -31,7 +31,6 @@ export function useChat() {
       api.getSessionMessages(storedSessionId)
         .then((msgs) => {
           if (msgs.length > 0) {
-            // Load the last N messages for display (not all — could be huge)
             const recent = msgs.slice(-50)
             const loaded: ChatMessage[] = recent.map((m, i) => ({
               id: `hist_${i}`,
@@ -41,20 +40,12 @@ export function useChat() {
             }))
             setMessages(loaded)
           }
-          setSessionId(storedSessionId)
-        })
-        .catch(() => {
-          // Session may not exist anymore — keep it but start fresh
-        })
-        .finally(() => setIsLoadingHistory(false))
-    } else {
-      // Get or create active session
-      api.getActiveSession()
-        .then((id) => {
-          setSessionId(id)
-          localStorage.setItem(SESSION_KEY, id)
         })
         .catch(() => {})
+        .finally(() => setIsLoadingHistory(false))
+    } else {
+      // No stored session — persist the generated one
+      localStorage.setItem(SESSION_KEY, sessionId)
     }
   }, [])
 
@@ -162,14 +153,13 @@ export function useChat() {
                 break
               }
 
+              case 'ui_mutation':
+                window.dispatchEvent(new CustomEvent('ui-mutation', { detail: chunk.mutation }))
+                break
+
               case 'done':
                 msg.isStreaming = false
                 msg.usage = chunk.usage
-                // Persist sessionId from backend
-                if (chunk.sessionId) {
-                  setSessionId(chunk.sessionId)
-                  localStorage.setItem(SESSION_KEY, chunk.sessionId)
-                }
                 break
 
               case 'error':
@@ -222,30 +212,36 @@ export function useChat() {
 
   const clearMessages = useCallback(() => {
     setMessages([])
-    // Create a new session
-    api.getActiveSession()
-      .then((id) => {
-        // Force new session by creating one
-        return fetch('/v1/sessions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('daemon_token')}`,
-          },
-        }).then((r) => r.json())
-      })
-      .then((data: { sessionId?: string }) => {
-        if (data.sessionId) {
-          setSessionId(data.sessionId)
-          localStorage.setItem(SESSION_KEY, data.sessionId)
-        }
-      })
-      .catch(() => {
-        // Fallback: just clear the session
-        localStorage.removeItem(SESSION_KEY)
-        setSessionId(undefined)
-      })
+    const newId = crypto.randomUUID()
+    setSessionId(newId)
+    localStorage.setItem(SESSION_KEY, newId)
+    api.createSession(newId).catch(() => {})
   }, [])
+
+  const switchSession = useCallback(async (id: string) => {
+    if (id === sessionId) return
+    setSessionId(id)
+    localStorage.setItem(SESSION_KEY, id)
+    setMessages([])
+    setIsLoadingHistory(true)
+    try {
+      const msgs = await api.getSessionMessages(id)
+      if (msgs.length > 0) {
+        const recent = msgs.slice(-50)
+        const loaded: ChatMessage[] = recent.map((m, i) => ({
+          id: `hist_${i}`,
+          role: m.role as 'user' | 'assistant',
+          content: m.content,
+          timestamp: new Date(m.createdAt),
+        }))
+        setMessages(loaded)
+      }
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingHistory(false)
+    }
+  }, [sessionId])
 
   return {
     messages,
@@ -254,6 +250,7 @@ export function useChat() {
     isLoadingHistory,
     sessionId,
     clearMessages,
+    switchSession,
     retryLast,
   }
 }
