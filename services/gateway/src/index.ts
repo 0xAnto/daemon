@@ -20,10 +20,11 @@ import { getSql } from '@daemon/db'
 import { MemoryCompactionService } from '@daemon/memory-service'
 
 const app = new Hono<AuthEnv>()
+const frontendOrigin = process.env.FRONTEND_ORIGIN ?? `http://localhost:${process.env.FRONTEND_PORT ?? 4173}`
 
 // Global middleware
 app.use('*', cors({
-  origin: ['http://localhost:5173', 'http://localhost:3000'],
+  origin: [frontendOrigin, 'http://localhost:3000'],
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization'],
   exposeHeaders: ['Content-Type'],

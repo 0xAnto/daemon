@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "bun run --watch services/gateway/src/index.ts",
     "dev:web": "cd apps/web && npx vite",
-    "dev:all": "bun run dev & bun run dev:web",
+    "dev:all": "docker compose up -d && (bun run dev & bun run dev:web)",
     "db:migrate": "bun run packages/db/src/migrate.ts",
     "db:seed": "bun run packages/db/src/seed.ts",
     "test": "bun test tests/"
