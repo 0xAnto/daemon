@@ -108,14 +108,6 @@ export interface Session {
   first_message: string | null
 }
 
-// Auth types
-export interface AuthUser {
-  id: string
-  email: string
-  name: string
-  avatarUrl?: string | null
-}
-
 export interface SkillInfo {
   id: string
   name: string

@@ -1,5 +1,6 @@
 import type { ToolDefinition } from '@daemon/shared'
 import { getSql } from '@daemon/db'
+import { normalizeKey } from './update-profile'
 
 export const removeProfile: ToolDefinition = {
   name: 'remove_profile',
@@ -26,25 +27,26 @@ export const removeProfile: ToolDefinition = {
   execute: async (params: unknown, ctx) => {
     const input = params as { category: string; key: string }
     const sql = getSql()
+    const key = normalizeKey(input.key)
 
     const result = await sql`
       DELETE FROM profile_memory
       WHERE user_id = ${ctx.userId}
         AND category = ${input.category}
-        AND key = ${input.key}
+        AND key = ${key}
       RETURNING id
     `
 
     if (result.length === 0) {
       return {
         success: false,
-        message: `No fact found for ${input.category}/${input.key}`,
+        message: `No fact found for ${input.category}/${key}`,
       }
     }
 
     return {
       success: true,
-      message: `Removed ${input.category}/${input.key}`,
+      message: `Removed ${input.category}/${key}`,
     }
   },
 }

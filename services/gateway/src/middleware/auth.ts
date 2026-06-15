@@ -1,5 +1,4 @@
 import { createMiddleware } from 'hono/factory'
-import { getSql } from '@daemon/db'
 
 export type AuthEnv = {
   Variables: {
@@ -7,26 +6,11 @@ export type AuthEnv = {
   }
 }
 
-/** Real auth middleware: validates Bearer token against auth_sessions */
+// ponytail: single-user personal OS — no login. Owner id is the seeded demo user.
+// Swap this middleware for real auth when multi-user is needed.
+export const OWNER_ID = '00000000-0000-0000-0000-000000000001'
+
 export const authMiddleware = createMiddleware<AuthEnv>(async (c, next) => {
-  const authHeader = c.req.header('Authorization')
-
-  if (!authHeader?.startsWith('Bearer ')) {
-    return c.json({ error: 'Unauthorized' }, 401)
-  }
-
-  const token = authHeader.slice(7)
-  const sql = getSql()
-
-  const [session] = await sql`
-    SELECT user_id FROM auth_sessions
-    WHERE token = ${token} AND expires_at > now()
-  `
-
-  if (!session) {
-    return c.json({ error: 'Unauthorized' }, 401)
-  }
-
-  c.set('userId', session.user_id)
+  c.set('userId', OWNER_ID)
   await next()
 })

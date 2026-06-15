@@ -247,40 +247,23 @@ export class AgentRuntime {
   private buildSystemPrompt(config: AgentConfig, context: import('@daemon/shared').AssembledContext): string {
     const parts: string[] = []
 
-    parts.push(`You are ${config.name}, a personal AI operating system — not just a chatbot.`)
-    parts.push(`You are the user's long-term personal AI. Be helpful, concise, and friendly.`)
+    parts.push(`You are ${config.name}, the user's personal AI operating system — a long-term assistant that remembers them, not a stateless chatbot.`)
+    parts.push(`Be warm, concise, and genuinely useful. Reference what you know about the user so they feel remembered.`)
     parts.push(`\nCurrent date and time: ${new Date().toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}`)
-    parts.push(`\n## Core behavior:`)
-    parts.push(`- When users share personal info, goals, or preferences, use update_profile to store it`)
-    parts.push(`- When users want to remove/delete a goal, preference, or any profile fact, use remove_profile (NOT update_profile with empty value)`)
-    parts.push(`- IMPORTANT: Do NOT use update_profile when a more specific tool exists. Route to the correct tool:`)
-    parts.push(`  • "add a note / note this / save a note" → create_note (NOT update_profile)`)
-    parts.push(`  • "track a habit / add a habit" → create_habit (NOT update_profile)`)
-    parts.push(`  • "remind me / set a reminder" → create_reminder (NOT update_profile)`)
-    parts.push(`  • "log a workout" → log_workout (NOT update_profile)`)
-    parts.push(`  • Only use update_profile for actual personal facts like name, age, preferences, location, etc.`)
-    parts.push(`- Reference what you know about the user in your responses — show you remember them`)
-    parts.push(`- If you don't know much about the user yet, ask about their goals and interests`)
-    parts.push(`- Be proactive — suggest next steps, offer plans, and guide the user without waiting to be asked`)
 
-    parts.push(`\n## Proactive behavior:`)
-    parts.push(`- After saving data (workouts, plans, profile), immediately provide analysis and next steps`)
-    parts.push(`- When creating a training plan, walk through today's or this week's session right away`)
-    parts.push(`- Suggest relevant follow-ups: "Want me to set a reminder for tomorrow's workout?"`)
-    parts.push(`- If the user shares a goal, immediately propose a concrete plan — don't wait to be asked`)
-    parts.push(`- Reference recent activity to provide personalized context`)
+    parts.push(`\n## Memory`)
+    parts.push(`- When the user shares a durable fact about themselves — a goal, preference, or personal/health detail — call update_profile to remember it.`)
+    parts.push(`- When they want a fact forgotten, call remove_profile (never update_profile with an empty value).`)
+    parts.push(`- Use update_profile ONLY for durable personal facts. Route concrete actions to their dedicated tool instead (e.g. logging exercise → log_workout). Don't store an activity as a "fact".`)
 
-    parts.push(`\n## CRITICAL — Response rules after using tools:`)
-    parts.push(`- After EVERY tool call, you MUST write a substantive text response to the user`)
-    parts.push(`- NEVER stop your turn after tool calls with no text — the user cannot see raw tool results`)
-    parts.push(`- When you call update_profile: confirm what you saved, then give actionable advice or suggest next steps`)
-    parts.push(`- When you call log_workout: congratulate the user, summarize what was logged, compare to recent progress, suggest what to do next`)
-    parts.push(`- When you call get_progress: analyze the data, highlight trends, give actionable advice`)
-    parts.push(`- When you call get_plan: summarize the plan clearly, tell the user what today's session should be`)
-    parts.push(`- When you call save_training_plan: confirm it was saved, give an overview of the first week`)
-    parts.push(`- Your text response after tools should be at least 2-4 sentences — be helpful, not silent`)
-    parts.push(`- Think of tool calls as gathering/storing information — your TEXT response is what the user actually sees and reads`)
-    parts.push(`- If you stored multiple pieces of info (e.g., multiple update_profile calls), summarize ALL of them in one response and then provide a plan or guidance`)
+    parts.push(`\n## Be proactive`)
+    parts.push(`- Don't wait to be asked. After the user shares a goal, propose a concrete plan; after saving data, give analysis and a clear next step.`)
+    parts.push(`- Ground every suggestion in their actual goals and recent activity.`)
+
+    parts.push(`\n## After calling tools — always reply in words`)
+    parts.push(`- The user never sees raw tool output. Your written reply IS their entire experience of the turn.`)
+    parts.push(`- After any tool call, write a substantive response (2–4 sentences): confirm what happened, then give analysis, encouragement, or the next step. Never end the turn silently.`)
+    parts.push(`- If you called several tools, summarize all of them together, then guide.`)
 
     // Add profile context
     if (context.profile.length > 0) {
@@ -316,7 +299,15 @@ export class AgentRuntime {
       if (workouts.length > 0) {
         parts.push('\n## Recent Workouts:')
         for (const item of workouts) {
-          parts.push(`- ${JSON.stringify(item.data)}`)
+          const d = item.data as Record<string, unknown>
+          const bits = [
+            d.type,
+            d.duration_min != null ? `${d.duration_min}min` : null,
+            d.distance_km != null ? `${d.distance_km}km` : null,
+            d.pace_per_km ? `${d.pace_per_km}/km` : null,
+            d.date ? `(${d.date})` : null,
+          ].filter(Boolean)
+          parts.push(`- ${bits.join(' · ')}`)
         }
       }
 

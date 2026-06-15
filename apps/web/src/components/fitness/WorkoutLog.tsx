@@ -44,19 +44,6 @@ const workoutIconMap: Record<string, LucideIcon> = {
   workout: Activity,
 }
 
-const workoutColorMap: Record<string, string> = {
-  running: 'text-emerald-400 bg-emerald-500/10',
-  run: 'text-emerald-400 bg-emerald-500/10',
-  cycling: 'text-blue-400 bg-blue-500/10',
-  cycle: 'text-blue-400 bg-blue-500/10',
-  bike: 'text-blue-400 bg-blue-500/10',
-  swimming: 'text-cyan-400 bg-cyan-500/10',
-  swim: 'text-cyan-400 bg-cyan-500/10',
-  strength: 'text-purple-400 bg-purple-500/10',
-  weights: 'text-purple-400 bg-purple-500/10',
-  lifting: 'text-purple-400 bg-purple-500/10',
-}
-
 function formatDuration(minutes: number): string {
   const h = Math.floor(minutes / 60)
   const m = minutes % 60
@@ -101,23 +88,22 @@ export function WorkoutLog({
 
   return (
     <Card className={clsx('flex flex-col', className)}>
-      <h3 className="text-sm font-medium text-zinc-300 mb-4">{title}</h3>
+      <h3 className="mb-3 font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-zinc-500">{title}</h3>
 
       {workouts.length === 0 ? null : (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-0.5">
           {displayWorkouts.map((workout) => {
             const typeLower = workout.type.toLowerCase()
             const IconComponent = workoutIconMap[typeLower] || Activity
-            const colorClass = workoutColorMap[typeLower] || 'text-zinc-400 bg-zinc-800'
             const isRun = typeLower === 'running' || typeLower === 'run'
 
             return (
               <div
                 key={workout.id}
-                className="flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-zinc-800/30 transition-colors duration-100"
+                className="flex items-center gap-3 rounded-lg px-2.5 py-2.5 transition-colors duration-100 hover:bg-white/[0.03]"
               >
-                <div className={clsx('shrink-0 rounded-lg p-2.5', colorClass)}>
-                  <IconComponent size={18} />
+                <div className="shrink-0 rounded-lg border border-white/[0.06] bg-white/[0.03] p-2.5 text-zinc-400">
+                  <IconComponent size={16} />
                 </div>
 
                 <div className="flex-1 min-w-0">

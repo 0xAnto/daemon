@@ -30,9 +30,7 @@ export class MemoryService {
       this.episodic.search(userId, query, 5),
       this.conversation.getRecent(userId, sessionId, 10),
       skillId ? this.structured.query(userId, skillId, 'workout', 5) : Promise.resolve([]),
-      Promise.all(
-        ['fitness', 'learning'].map(sid => this.structured.query(userId, sid, 'training_plan', 1))
-      ).then(results => results.flat()),
+      this.structured.query(userId, 'fitness', 'training_plan', 1),
     ])
 
     const allStructured = [...structuredCtx, ...trainingPlans]
@@ -83,12 +81,14 @@ export class MemoryService {
     })
   }
 
+  // Pack items until the budget is spent. Skips an oversized item rather than
+  // truncating everything after it (order isn't priority here, unlike conversation).
   private packToTokenBudget<T>(items: T[], budget: number, toText: (item: T) => string): T[] {
     const result: T[] = []
     let tokens = 0
     for (const item of items) {
       const itemTokens = estimateTokens(toText(item))
-      if (tokens + itemTokens > budget) break
+      if (tokens + itemTokens > budget) continue
       result.push(item)
       tokens += itemTokens
     }

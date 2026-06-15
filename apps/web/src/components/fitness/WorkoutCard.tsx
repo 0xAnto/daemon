@@ -43,19 +43,6 @@ const typeIconMap: Record<string, LucideIcon> = {
   lifting: Dumbbell,
 }
 
-const typeColorMap: Record<string, string> = {
-  running: 'text-emerald-400',
-  run: 'text-emerald-400',
-  cycling: 'text-blue-400',
-  cycle: 'text-blue-400',
-  bike: 'text-blue-400',
-  swimming: 'text-cyan-400',
-  swim: 'text-cyan-400',
-  strength: 'text-purple-400',
-  weights: 'text-purple-400',
-  lifting: 'text-purple-400',
-}
-
 const difficultyVariant = {
   easy: 'success',
   moderate: 'warning',
@@ -73,14 +60,13 @@ export function WorkoutCard({
 }: WorkoutCardProps) {
   const typeLower = type.toLowerCase()
   const IconComponent = typeIconMap[typeLower] || Activity
-  const iconColor = typeColorMap[typeLower] || 'text-daemon-400'
 
   return (
     <Card hover glow className={clsx('flex flex-col', className)}>
       {/* Header */}
       <div className="flex items-start gap-3 mb-3">
-        <div className={clsx('shrink-0 mt-0.5', iconColor)}>
-          <IconComponent size={22} />
+        <div className="mt-0.5 shrink-0 text-zinc-400">
+          <IconComponent size={20} />
         </div>
         <div className="flex-1 min-w-0">
           <h3 className="text-base font-semibold text-zinc-100">{title}</h3>

@@ -47,14 +47,7 @@ ui.get('/v1/ui/initial-data', async (c) => {
 
   const { skillCatalog } = await import('./skills')
 
-  const [
-    profileFacts,
-    workoutStatsRaw,
-    recentWorkouts,
-    fitnessPlans,
-    learningPlans,
-    notifResult,
-  ] = await Promise.all([
+  const [profileFacts, workoutStatsRaw, recentWorkouts, trainingPlans] = await Promise.all([
     memoryService.profile.getAll(userId),
     sql`
       SELECT
@@ -67,8 +60,6 @@ ui.get('/v1/ui/initial-data', async (c) => {
     `,
     memoryService.structured.query(userId, 'fitness', 'workout', 5),
     memoryService.structured.query(userId, 'fitness', 'training_plan', 5),
-    memoryService.structured.query(userId, 'learning', 'training_plan', 5),
-    sql`SELECT count(*)::int as count FROM notifications WHERE user_id = ${userId} AND read = false`,
   ])
 
   const raw = workoutStatsRaw[0]
@@ -79,31 +70,9 @@ ui.get('/v1/ui/initial-data', async (c) => {
     weeklyCount: Number(raw?.workouts_this_week ?? 0),
   }
 
-  const trainingPlans = [...fitnessPlans, ...learningPlans]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-
-  // Build skill summaries inline (avoids N+1 calls)
-  const skillSummaries: Record<string, string> = {}
-  skillSummaries['fitness'] = `${workoutStats.weeklyCount} workouts this week`
-
-  // Quick summaries for other skills via parallel queries
-  const [learningRow, remindersRow, notesRow, habitsRow] = await Promise.all([
-    sql`SELECT COUNT(CASE WHEN created_at > now() - interval '7 days' THEN 1 END) as this_week FROM skill_data WHERE user_id = ${userId} AND skill_id = 'learning' AND entity_type = 'practice_session'`,
-    sql`SELECT COUNT(CASE WHEN status = 'pending' THEN 1 END) as pending, COUNT(CASE WHEN status = 'pending' AND due_at < now() THEN 1 END) as overdue FROM reminders WHERE user_id = ${userId}`,
-    sql`SELECT COUNT(*) as total, COUNT(CASE WHEN created_at > now() - interval '7 days' THEN 1 END) as this_week FROM skill_data WHERE user_id = ${userId} AND skill_id = 'notes' AND entity_type = 'note'`,
-    sql`SELECT COUNT(DISTINCT CASE WHEN entity_type = 'habit_definition' THEN id END) as active, COUNT(DISTINCT CASE WHEN entity_type = 'habit_completion' AND created_at::date = CURRENT_DATE THEN id END) as today FROM skill_data WHERE user_id = ${userId} AND skill_id = 'habits'`,
-  ])
-
-  skillSummaries['learning'] = `${learningRow[0]?.this_week ?? 0} sessions this week`
-  const pending = Number(remindersRow[0]?.pending ?? 0)
-  const overdue = Number(remindersRow[0]?.overdue ?? 0)
-  skillSummaries['reminders'] = overdue > 0 ? `${pending} pending, ${overdue} overdue` : `${pending} pending`
-  skillSummaries['notes'] = `${notesRow[0]?.total ?? 0} notes, ${notesRow[0]?.this_week ?? 0} this week`
-  skillSummaries['habits'] = `${habitsRow[0]?.today ?? 0}/${habitsRow[0]?.active ?? 0} done today`
-
   const skills = skillCatalog.map((s) => ({
     ...s,
-    summary: skillSummaries[s.id] ?? '',
+    summary: s.id === 'fitness' ? `${workoutStats.weeklyCount} workouts this week` : '',
   }))
 
   return c.json({
@@ -112,7 +81,6 @@ ui.get('/v1/ui/initial-data', async (c) => {
     workoutStats,
     recentWorkouts,
     trainingPlans,
-    unreadNotifications: notifResult[0]?.count ?? 0,
   })
 })
 

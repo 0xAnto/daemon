@@ -57,7 +57,7 @@ export function ToolCallCard({ toolCall }: ToolCallCardProps) {
               <pre
                 className={clsx(
                   'text-xs font-mono rounded p-2 overflow-x-auto max-h-48 overflow-y-auto',
-                  'bg-zinc-900/50 text-emerald-300/80'
+                  'bg-black/30 text-zinc-400'
                 )}
               >
                 {typeof toolCall.result === 'string'

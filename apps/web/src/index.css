@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=Sora:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -6,63 +6,53 @@
 
 @layer base {
   * {
-    @apply border-zinc-800/70;
+    @apply border-white/[0.06];
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
   }
   body {
-    @apply bg-zinc-950 text-zinc-100 antialiased;
+    @apply bg-[#0b0b0d] text-zinc-200 antialiased;
+    font-feature-settings: 'ss01', 'cv01';
   }
 
-  /* Selection */
+  /* The OS canvas: a near-black field with a single soft overhead glow */
+  #root {
+    background:
+      radial-gradient(120% 80% at 50% -10%, rgba(255, 255, 255, 0.035), transparent 60%),
+      #0b0b0d;
+  }
+
   ::selection {
-    @apply bg-daemon-500/25 text-daemon-100;
+    @apply bg-white/15 text-white;
   }
 
-  /* Scrollbar */
   ::-webkit-scrollbar {
-    @apply w-1.5;
+    @apply w-1.5 h-1.5;
   }
   ::-webkit-scrollbar-track {
     @apply bg-transparent;
   }
   ::-webkit-scrollbar-thumb {
-    @apply bg-zinc-700/50 rounded-full transition-colors;
+    @apply bg-white/10 rounded-full;
   }
   ::-webkit-scrollbar-thumb:hover {
-    @apply bg-daemon-600/40;
+    @apply bg-white/20;
   }
 
-  /* Focus rings */
   :focus-visible {
-    @apply outline-none ring-1 ring-daemon-500/50 ring-offset-1 ring-offset-zinc-950;
+    @apply outline-none ring-1 ring-white/25 ring-offset-1 ring-offset-[#0b0b0d];
   }
   input:focus-visible,
-  textarea:focus-visible,
-  select:focus-visible {
+  textarea:focus-visible {
     @apply ring-0 ring-offset-0;
   }
 }
 
-/* Component enter animation — organic spring-like feel */
+/* Component reveal — quiet, no bounce */
 @keyframes component-appear {
-  0% {
-    opacity: 0;
-    transform: translateY(12px) scale(0.98);
-  }
-  60% {
-    opacity: 1;
-    transform: translateY(-2px) scale(1.005);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-.component-enter {
-  animation: component-appear 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Page transition */
-@keyframes page-in {
   from {
     opacity: 0;
     transform: translateY(6px);
@@ -72,34 +62,11 @@
     transform: translateY(0);
   }
 }
-.page-enter {
-  animation: page-in 0.3s ease-out;
+.component-enter {
+  animation: component-appear 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Subtle shimmer for premium elements */
-@keyframes shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
-}
-
-/* Homepage typography */
-.homepage-display {
-  font-family: 'Sora', 'Inter', system-ui, sans-serif;
-}
-.homepage-serif {
-  font-family: 'Playfair Display', Georgia, serif;
-}
-
-/* Homepage smooth scroll */
-.homepage-root {
-  scroll-behavior: smooth;
-}
-
-/* Homepage glow pulse */
-@keyframes glow-pulse {
-  0%, 100% { opacity: 0.4; }
-  50% { opacity: 0.7; }
-}
-.homepage-glow-pulse {
-  animation: glow-pulse 4s ease-in-out infinite;
+/* Hairline divider used across the OS chrome */
+.hairline {
+  @apply border-white/[0.07];
 }

@@ -9,11 +9,11 @@ interface BadgeProps {
 }
 
 const variantStyles = {
-  default: 'bg-zinc-800 text-zinc-300 border-zinc-700',
-  success: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
-  warning: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-  danger: 'bg-red-500/10 text-red-400 border-red-500/20',
-  info: 'bg-daemon-500/10 text-daemon-400 border-daemon-500/20',
+  default: 'bg-white/[0.05] text-zinc-300 border-white/10',
+  success: 'bg-white/[0.05] text-zinc-200 border-white/10',
+  warning: 'bg-white/[0.05] text-zinc-300 border-white/10',
+  danger: 'bg-white/[0.05] text-zinc-400 border-white/10',
+  info: 'bg-white/[0.06] text-zinc-200 border-white/12',
 } as const
 
 const sizeStyles = {

@@ -7,9 +7,14 @@ export class EpisodicMemoryStore {
 
   async search(userId: string, query: string, limit = 10): Promise<(Episode & { relevanceScore: number })[]> {
     const queryEmbedding = await generateEmbedding(query)
+    // A zero vector means embeddings are unavailable (no API key / API error).
+    // Cosine distance to a zero vector is undefined (NaN), which would corrupt
+    // ranking — so fall back to recency + importance only.
+    const hasEmbedding = queryEmbedding.some((v) => v !== 0)
     const vectorStr = `[${queryEmbedding.join(',')}]`
 
-    const rows = await this.sql`
+    const rows = hasEmbedding
+      ? await this.sql`
       SELECT *,
         CASE
           WHEN embedding IS NOT NULL THEN
@@ -29,6 +34,20 @@ export class EpisodicMemoryStore {
               WHEN 'episodic' THEN 0.10
               ELSE 0.0
             END
+        END AS relevance_score
+      FROM episodes
+      WHERE user_id = ${userId}
+      ORDER BY relevance_score DESC
+      LIMIT ${limit}
+    `
+      : await this.sql`
+      SELECT *,
+        (1.0 / (1 + EXTRACT(EPOCH FROM now() - created_at) / 86400)) * 0.6 +
+        importance * 0.4 +
+        CASE memory_type
+          WHEN 'semantic' THEN 0.15
+          WHEN 'episodic' THEN 0.10
+          ELSE 0.0
         END AS relevance_score
       FROM episodes
       WHERE user_id = ${userId}

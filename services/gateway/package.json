@@ -7,7 +7,7 @@
   "dependencies": {
     "@daemon/shared": "workspace:*",
     "@daemon/db": "workspace:*",
-    "@daemon/skill-reminders": "workspace:*",
+    "@daemon/skill-fitness": "workspace:*",
     "hono": "^4.7.0"
   }
 }

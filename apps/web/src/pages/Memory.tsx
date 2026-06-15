@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { User, Clock, Dumbbell, Loader2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { User, Clock, Dumbbell, Loader2, ArrowLeft } from 'lucide-react'
 import clsx from 'clsx'
 import { api } from '@/lib/api'
 import type { ProfileFact, Episode, WorkoutRecord } from '@/types'
@@ -35,7 +36,7 @@ function ImportanceBadge({ importance }: { importance: number }) {
 function ConfidenceBadge({ confidence }: { confidence: number }) {
   const pct = Math.round(confidence * 100)
   return (
-    <span className="inline-flex items-center rounded-md bg-daemon-500/10 border border-daemon-500/20 px-1.5 py-0.5 text-[10px] font-mono font-medium text-daemon-400">
+    <span className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-mono font-medium text-zinc-300">
       {pct}%
     </span>
   )
@@ -213,25 +214,37 @@ export default function MemoryPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="max-w-5xl mx-auto px-6 py-6">
-        {/* Header */}
-        <header className="mb-6">
-          <h1 className="text-xl font-semibold text-zinc-100">Memory</h1>
-          <p className="text-sm text-zinc-500 mt-1">
-            Everything Daemon knows about you and remembers
+      {/* Menu bar */}
+      <header className="sticky top-0 z-10 flex h-12 items-center gap-3 border-b border-white/[0.06] bg-[#0b0b0d]/80 px-5 backdrop-blur-md">
+        <Link
+          to="/"
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 font-mono text-[11px] uppercase tracking-wider text-zinc-500 transition-colors hover:bg-white/[0.04] hover:text-zinc-300"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Workspace
+        </Link>
+        <span className="text-white/15">/</span>
+        <span className="font-mono text-[11px] uppercase tracking-widest text-zinc-300">memory</span>
+      </header>
+
+      <div className="mx-auto max-w-5xl px-8 py-10">
+        <div className="mb-8">
+          <p className="mb-2 font-mono text-[11px] uppercase tracking-[0.25em] text-zinc-600">
+            What Daemon remembers
           </p>
-        </header>
+          <h1 className="text-[26px] font-semibold tracking-tight text-zinc-100">Memory</h1>
+        </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 mb-4 p-1 rounded-xl bg-zinc-900/60 border border-zinc-800/40 w-fit">
+        <div className="mb-4 flex w-fit items-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.02] p-1">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               onClick={() => setActiveTab(id)}
               className={clsx(
-                'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all duration-200',
+                'flex items-center gap-2 rounded-lg px-4 py-1.5 text-sm font-medium transition-all duration-200',
                 activeTab === id
-                  ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                  ? 'bg-white/[0.07] text-zinc-100'
                   : 'text-zinc-500 hover:text-zinc-300'
               )}
             >
@@ -239,8 +252,8 @@ export default function MemoryPage() {
               {label}
               <span
                 className={clsx(
-                  'rounded-full px-1.5 py-0.5 text-[10px] font-mono',
-                  activeTab === id ? 'bg-zinc-700 text-zinc-300' : 'bg-zinc-800/60 text-zinc-600'
+                  'rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums',
+                  activeTab === id ? 'bg-white/10 text-zinc-300' : 'bg-white/[0.04] text-zinc-600'
                 )}
               >
                 {id === 'profile'
@@ -254,7 +267,7 @@ export default function MemoryPage() {
         </div>
 
         {/* Content */}
-        <div className="rounded-xl border border-zinc-800/60 bg-zinc-900/60 overflow-hidden">
+        <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.02]">
           {loading ? (
             <div className="flex items-center justify-center p-12">
               <Loader2 className="h-5 w-5 text-zinc-500 animate-spin" />

@@ -1,5 +1,6 @@
-import type { ToolDefinition, ToolContext, ToolResult } from '@daemon/shared'
+import type { ToolContext, ToolResult } from '@daemon/shared'
 import { ToolRegistry } from './registry'
+import { validateArgs } from './validate'
 
 const TOOL_TIMEOUT = 10_000 // 10 seconds
 
@@ -20,6 +21,12 @@ export class ToolExecutor {
         result: null,
         error: `Unknown tool: ${toolName}`,
       }
+    }
+
+    // Enforce the tool's declared parameter schema before running it.
+    const validationError = validateArgs(tool.parameters, params)
+    if (validationError) {
+      return { toolCallId, toolName, result: null, error: validationError }
     }
 
     try {

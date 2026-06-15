@@ -30,10 +30,15 @@ export const updateProfile: ToolDefinition = {
   execute: async (params: unknown, ctx) => {
     const input = params as { category: string; key: string; value: string }
     const sql = getSql()
+    const key = normalizeKey(input.key)
+
+    if (!key) {
+      return { success: false, message: 'Invalid key — provide a short identifier like "weight_goal".' }
+    }
 
     await sql`
       INSERT INTO profile_memory (user_id, category, key, value, confidence, source)
-      VALUES (${ctx.userId}, ${input.category}, ${input.key}, ${input.value}, ${1.0}, 'user_stated')
+      VALUES (${ctx.userId}, ${input.category}, ${key}, ${input.value}, ${1.0}, 'user_stated')
       ON CONFLICT (user_id, category, key) DO UPDATE SET
         value = ${input.value},
         confidence = ${1.0},
@@ -43,7 +48,16 @@ export const updateProfile: ToolDefinition = {
 
     return {
       success: true,
-      message: `Stored ${input.category}/${input.key}: ${input.value}`,
+      message: `Stored ${input.category}/${key}: ${input.value}`,
     }
   },
+}
+
+/** Canonicalize a fact key so "Weight Goal" and "weight_goal" collide on the unique index. */
+export function normalizeKey(raw: string): string {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
 }

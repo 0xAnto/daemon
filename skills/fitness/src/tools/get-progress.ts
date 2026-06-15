@@ -29,14 +29,20 @@ export const getProgress: ToolDefinition = {
     const input = (params ?? {}) as Record<string, unknown>
     const sql = getSql()
 
+    const days = typeof input.days === 'number' ? input.days : 30
+    const type = typeof input.workout_type === 'string' ? input.workout_type : 'all'
+
+    // ponytail: caps at 200 rows in the window — ample for one person's history.
     const workouts = await sql`
       SELECT id, data, created_at
       FROM skill_data
       WHERE user_id = ${ctx.userId}
         AND skill_id = 'fitness'
         AND entity_type = 'workout'
+        AND created_at >= now() - (${days} || ' days')::interval
+        AND (${type} = 'all' OR data->>'type' = ${type})
       ORDER BY created_at DESC
-      LIMIT 20
+      LIMIT 200
     `
 
     type WorkoutItem = Record<string, unknown> & { id: string; createdAt: Date }
@@ -46,17 +52,14 @@ export const getProgress: ToolDefinition = {
       createdAt: w.created_at as Date,
     }))
 
-    const workoutType = input.workout_type ?? 'all'
-    const filtered = workoutType === 'all'
-      ? items
-      : items.filter((w) => w.type === workoutType)
-
-    const totalWorkouts = filtered.length
-    const totalMinutes = filtered.reduce((sum, w) => sum + (Number(w.duration_min) || 0), 0)
-    const totalDistance = filtered.reduce((sum, w) => sum + (Number(w.distance_km) || 0), 0)
+    const totalWorkouts = items.length
+    const totalMinutes = items.reduce((sum, w) => sum + (Number(w.duration_min) || 0), 0)
+    const totalDistance = items.reduce((sum, w) => sum + (Number(w.distance_km) || 0), 0)
 
     return {
-      workouts: filtered.slice(0, 10),
+      period_days: days,
+      workout_type: type,
+      workouts: items.slice(0, 10),
       stats: {
         total_workouts: totalWorkouts,
         total_minutes: totalMinutes,

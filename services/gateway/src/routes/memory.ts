@@ -80,59 +80,11 @@ memory.get('/v1/memory/workouts/stats', async (c) => {
 memory.get('/v1/memory/training-plans', async (c) => {
   try {
     const userId = c.get('userId')
-    const [fitnessPlans, learningPlans] = await Promise.all([
-      memoryService.structured.query(userId, 'fitness', 'training_plan', 5),
-      memoryService.structured.query(userId, 'learning', 'training_plan', 5),
-    ])
-    const plans = [...fitnessPlans, ...learningPlans]
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    const plans = await memoryService.structured.query(userId, 'fitness', 'training_plan', 5)
     return c.json({ plans })
   } catch (err) {
     console.error('Training plans fetch error:', err)
     return c.json({ plans: [], error: 'Failed to fetch training plans' }, 500)
-  }
-})
-
-memory.get('/v1/memory/practice-sessions', async (c) => {
-  try {
-    const userId = c.get('userId')
-    const sessions = await memoryService.structured.query(userId, 'learning', 'practice_session', 20)
-    return c.json({ sessions })
-  } catch (err) {
-    console.error('Practice sessions fetch error:', err)
-    return c.json({ sessions: [], error: 'Failed to fetch practice sessions' }, 500)
-  }
-})
-
-memory.get('/v1/memory/practice-sessions/stats', async (c) => {
-  try {
-    const userId = c.get('userId')
-    const sql = getSql()
-
-    const [raw] = await sql`
-      SELECT
-        COUNT(*) as total_sessions,
-        COALESCE(SUM((data->>'duration_min')::numeric), 0) as total_minutes,
-        COUNT(CASE WHEN created_at > now() - interval '7 days' THEN 1 END) as sessions_this_week
-      FROM skill_data
-      WHERE user_id = ${userId}
-        AND skill_id = 'learning'
-        AND entity_type = 'practice_session'
-    `
-
-    return c.json({
-      stats: {
-        totalSessions: Number(raw.total_sessions ?? 0),
-        totalMinutes: Number(raw.total_minutes ?? 0),
-        sessionsThisWeek: Number(raw.sessions_this_week ?? 0),
-      },
-    })
-  } catch (err) {
-    console.error('Practice stats error:', err)
-    return c.json({
-      stats: { totalSessions: 0, totalMinutes: 0, sessionsThisWeek: 0 },
-      error: 'Failed to fetch practice stats',
-    }, 500)
   }
 })
 
