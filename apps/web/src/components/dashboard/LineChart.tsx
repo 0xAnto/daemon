@@ -31,10 +31,10 @@ function CustomTooltip({
   if (!active || !payload?.length) return null
 
   return (
-    <div className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 shadow-xl">
-      <p className="text-xs text-zinc-400 mb-1">{String(label)}</p>
+    <div className="rounded-lg border border-white/10 bg-[#141417] px-3 py-2 shadow-xl">
+      <p className="mb-1 font-mono text-[10px] uppercase tracking-wider text-zinc-500">{String(label)}</p>
       {payload.map((item, i) => (
-        <p key={i} className="text-sm font-medium" style={{ color: item.color }}>
+        <p key={i} className="font-mono text-sm font-medium tabular-nums text-zinc-100">
           {item.value}
         </p>
       ))}
@@ -47,7 +47,7 @@ export function LineChart({
   data,
   x_axis,
   y_axis,
-  color = '#5c7cfa',
+  color = '#d4d4d8',
   height = 280,
   show_grid = true,
   show_dots = false,
@@ -57,7 +57,7 @@ export function LineChart({
 
   return (
     <Card className={clsx('flex flex-col', className)}>
-      <h3 className="text-sm font-medium text-zinc-300 mb-4">{title}</h3>
+      <h3 className="mb-4 font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-zinc-500">{title}</h3>
 
       {!hasData ? null : (
         <div style={{ width: '100%', height }}>

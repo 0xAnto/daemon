@@ -24,7 +24,6 @@ interface MetricCardProps {
   icon?: string
   format?: 'number' | 'duration' | 'distance' | 'percentage'
   trend?: { value: number; label: string }
-  color?: string
   subtitle?: string
   className?: string
 }
@@ -44,23 +43,6 @@ const iconMap: Record<string, LucideIcon> = {
   dumbbell: Dumbbell,
 }
 
-const iconColorMap: Record<string, { bg: string; text: string; accent: string }> = {
-  activity: { bg: 'bg-emerald-500/10', text: 'text-emerald-400', accent: 'from-emerald-500/60 to-emerald-500/0' },
-  clock: { bg: 'bg-blue-500/10', text: 'text-blue-400', accent: 'from-blue-500/60 to-blue-500/0' },
-  flame: { bg: 'bg-orange-500/10', text: 'text-orange-400', accent: 'from-orange-500/60 to-orange-500/0' },
-  'map-pin': { bg: 'bg-violet-500/10', text: 'text-violet-400', accent: 'from-violet-500/60 to-violet-500/0' },
-  'trending-up': { bg: 'bg-daemon-500/10', text: 'text-daemon-400', accent: 'from-daemon-500/60 to-daemon-500/0' },
-  zap: { bg: 'bg-amber-500/10', text: 'text-amber-400', accent: 'from-amber-500/60 to-amber-500/0' },
-  heart: { bg: 'bg-rose-500/10', text: 'text-rose-400', accent: 'from-rose-500/60 to-rose-500/0' },
-  target: { bg: 'bg-cyan-500/10', text: 'text-cyan-400', accent: 'from-cyan-500/60 to-cyan-500/0' },
-  star: { bg: 'bg-yellow-500/10', text: 'text-yellow-400', accent: 'from-yellow-500/60 to-yellow-500/0' },
-  calendar: { bg: 'bg-indigo-500/10', text: 'text-indigo-400', accent: 'from-indigo-500/60 to-indigo-500/0' },
-  'bar-chart': { bg: 'bg-teal-500/10', text: 'text-teal-400', accent: 'from-teal-500/60 to-teal-500/0' },
-  dumbbell: { bg: 'bg-purple-500/10', text: 'text-purple-400', accent: 'from-purple-500/60 to-purple-500/0' },
-}
-
-const defaultIconColors = { bg: 'bg-daemon-500/10', text: 'text-daemon-400', accent: 'from-daemon-500/60 to-daemon-500/0' }
-
 function formatValue(value: string | number, format?: string): string {
   if (typeof value === 'string') return value
 
@@ -76,81 +58,47 @@ function formatValue(value: string | number, format?: string): string {
       return `${Math.round(value)}%`
     case 'number':
     default:
-      return typeof value === 'number' && value >= 1000
-        ? value.toLocaleString()
-        : String(value)
+      return value >= 1000 ? value.toLocaleString() : String(value)
   }
 }
 
-export function MetricCard({
-  title,
-  value,
-  icon,
-  format,
-  trend,
-  color,
-  subtitle,
-  className,
-}: MetricCardProps) {
+export function MetricCard({ title, value, icon, format, trend, subtitle, className }: MetricCardProps) {
   const IconComponent = icon ? iconMap[icon] : null
-  const iconColors = icon ? (iconColorMap[icon] || defaultIconColors) : defaultIconColors
 
   return (
-    <Card hover glow className={clsx('relative overflow-hidden', className)} padding="none">
-      {/* Accent gradient line at top */}
-      <div className={clsx('h-0.5 bg-gradient-to-r', iconColors.accent)} />
-
-      <div className="p-5">
-        <div className="flex items-start justify-between">
-          <div className="flex flex-col gap-1.5">
-            <p className="text-[11px] font-medium text-zinc-500 uppercase tracking-widest">
-              {title}
-            </p>
-            <div className="flex items-baseline gap-2">
-              <p
-                className="text-2xl font-bold text-zinc-50 tabular-nums tracking-tight"
-                style={color ? { color } : undefined}
-              >
-                {formatValue(value, format)}
-              </p>
-              {subtitle && (
-                <span className="text-sm text-zinc-500">{subtitle}</span>
-              )}
-            </div>
-          </div>
-          {IconComponent && (
-            <div className={clsx('rounded-lg p-2.5', iconColors.bg)}>
-              <IconComponent size={20} className={iconColors.text} />
-            </div>
-          )}
-        </div>
-
-        {trend && (
-          <div className="mt-3 pt-3 border-t border-zinc-800/50 flex items-center gap-1.5">
-            {trend.value > 0 ? (
-              <TrendingUp size={13} className="text-emerald-400" />
-            ) : trend.value < 0 ? (
-              <TrendingDown size={13} className="text-red-400" />
-            ) : (
-              <Minus size={13} className="text-zinc-500" />
-            )}
-            <span
-              className={clsx(
-                'text-xs font-medium tabular-nums',
-                trend.value > 0
-                  ? 'text-emerald-400'
-                  : trend.value < 0
-                    ? 'text-red-400'
-                    : 'text-zinc-500',
-              )}
-            >
-              {trend.value > 0 ? '+' : ''}
-              {trend.value}%
-            </span>
-            <span className="text-xs text-zinc-600">{trend.label}</span>
-          </div>
+    <Card hover className={clsx('group', className)} padding="md">
+      <div className="flex items-center justify-between">
+        <p className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-zinc-500">
+          {title}
+        </p>
+        {IconComponent && (
+          <IconComponent size={14} className="text-zinc-600 transition-colors group-hover:text-zinc-400" />
         )}
       </div>
+
+      <div className="mt-4 flex items-baseline gap-1.5">
+        <span className="font-mono text-[32px] font-semibold leading-none tracking-tight tabular-nums text-zinc-50">
+          {formatValue(value, format)}
+        </span>
+        {subtitle && <span className="text-xs text-zinc-500">{subtitle}</span>}
+      </div>
+
+      {trend && (
+        <div className="mt-3 flex items-center gap-1.5 border-t border-white/[0.05] pt-3">
+          {trend.value > 0 ? (
+            <TrendingUp size={12} className="text-zinc-300" />
+          ) : trend.value < 0 ? (
+            <TrendingDown size={12} className="text-zinc-500" />
+          ) : (
+            <Minus size={12} className="text-zinc-600" />
+          )}
+          <span className="font-mono text-xs tabular-nums text-zinc-400">
+            {trend.value > 0 ? '+' : ''}
+            {trend.value}%
+          </span>
+          <span className="text-xs text-zinc-600">{trend.label}</span>
+        </div>
+      )}
     </Card>
   )
 }

@@ -27,7 +27,7 @@ interface ProgressChartProps {
   className?: string
 }
 
-const defaultColors = ['#5c7cfa', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4']
+const defaultColors = ['#e4e4e7', '#a1a1aa', '#71717a', '#d4d4d8', '#52525b', '#fafafa']
 
 const periodLabels = {
   '7d': 'Last 7 days',

@@ -3,59 +3,83 @@ import postgres from 'postgres'
 const url = process.env.DATABASE_URL ?? 'postgres://daemon:daemon@localhost:5432/daemon'
 const sql = postgres(url)
 
-// Fixed UUIDs for demo data
-const DEMO_USER_ID = '00000000-0000-0000-0000-000000000001'
-const DEMO_AGENT_ID = '00000000-0000-0000-0000-000000000002'
+// Single-owner personal OS — fixed UUIDs
+const OWNER_ID = '00000000-0000-0000-0000-000000000001'
+const AGENT_ID = '00000000-0000-0000-0000-000000000002'
+
+// Sample workouts over the last ~2 weeks so the dashboard renders with real data
+const WORKOUTS = [
+  { type: 'run', duration_min: 32, distance_km: 5.2, daysAgo: 0 },
+  { type: 'strength', duration_min: 45, distance_km: null, daysAgo: 1 },
+  { type: 'run', duration_min: 28, distance_km: 4.6, daysAgo: 2 },
+  { type: 'cycling', duration_min: 60, distance_km: 22.0, daysAgo: 4 },
+  { type: 'run', duration_min: 50, distance_km: 8.1, daysAgo: 6 },
+  { type: 'strength', duration_min: 40, distance_km: null, daysAgo: 8 },
+  { type: 'run', duration_min: 35, distance_km: 6.0, daysAgo: 10 },
+  { type: 'yoga', duration_min: 30, distance_km: null, daysAgo: 12 },
+]
 
 async function seed() {
-  console.log('Seeding demo data...')
+  console.log('Seeding owner + sample data...')
 
-  // Clean all stale demo data before re-seeding
-  console.log('  Cleaning stale demo data...')
-  await sql`DELETE FROM messages WHERE user_id = ${DEMO_USER_ID}`
-  await sql`DELETE FROM skill_data WHERE user_id = ${DEMO_USER_ID}`
-  await sql`DELETE FROM profile_memory WHERE user_id = ${DEMO_USER_ID}`
-  await sql`DELETE FROM episodes WHERE user_id = ${DEMO_USER_ID}`
-  await sql`DELETE FROM auth_sessions WHERE user_id = ${DEMO_USER_ID}`
+  // Clean stale data
+  await sql`DELETE FROM messages WHERE user_id = ${OWNER_ID}`
+  await sql`DELETE FROM skill_data WHERE user_id = ${OWNER_ID}`
+  await sql`DELETE FROM profile_memory WHERE user_id = ${OWNER_ID}`
+  await sql`DELETE FROM episodes WHERE user_id = ${OWNER_ID}`
 
-  // Hash default password for demo user
-  const passwordHash = await Bun.password.hash('demo1234')
-
-  // Upsert demo user (with fresh password hash)
+  // Owner
   await sql`
-    INSERT INTO users (id, email, name, password_hash)
-    VALUES (${DEMO_USER_ID}, 'demo@daemon.ai', 'Demo User', ${passwordHash})
-    ON CONFLICT (id) DO UPDATE SET password_hash = ${passwordHash}, name = 'Demo User'
+    INSERT INTO users (id, email, name)
+    VALUES (${OWNER_ID}, 'owner@daemon.local', 'You')
+    ON CONFLICT (id) DO UPDATE SET name = 'You'
   `
 
-  // Upsert demo agent
+  // Agent — fitness only
   await sql`
     INSERT INTO agents (id, user_id, name, active_skills, current_mode)
-    VALUES (${DEMO_AGENT_ID}, ${DEMO_USER_ID}, 'Daemon', ARRAY['fitness', 'reminders', 'learning'], 'chat')
-    ON CONFLICT (user_id) DO UPDATE SET active_skills = ARRAY['fitness', 'reminders', 'learning']
+    VALUES (${AGENT_ID}, ${OWNER_ID}, 'Daemon', ARRAY['fitness'], 'fitness')
+    ON CONFLICT (user_id) DO UPDATE SET active_skills = ARRAY['fitness'], current_mode = 'fitness'
   `
 
-  // Seed billing plans
-  console.log('  Seeding billing plans...')
-  await sql`
-    INSERT INTO billing_plans (id, name, price_cents, daily_message_limit, monthly_token_limit, model_tier, features)
-    VALUES
-      ('free', 'Free', 0, 50, NULL, 'fast', '{"skills": 3}'),
-      ('pro', 'Pro', 1000, NULL, NULL, 'standard', '{"skills": "unlimited", "priority_support": true}'),
-      ('power', 'Power', 2500, NULL, NULL, 'powerful', '{"skills": "unlimited", "priority_support": true, "advanced_models": true}')
-    ON CONFLICT (id) DO NOTHING
-  `
+  // Profile facts — what the AI remembers about you
+  const facts: [string, string, string][] = [
+    ['identity', 'name', 'You'],
+    ['fitness', 'goal', 'Run a half marathon under 2 hours'],
+    ['fitness', 'level', 'Intermediate runner, 3-4 sessions/week'],
+  ]
+  for (const [category, key, value] of facts) {
+    await sql`
+      INSERT INTO profile_memory (user_id, category, key, value, source)
+      VALUES (${OWNER_ID}, ${category}, ${key}, ${value}, 'seed')
+      ON CONFLICT (user_id, category, key) DO UPDATE SET value = EXCLUDED.value
+    `
+  }
 
-  // Ensure demo user has a subscription
-  await sql`
-    INSERT INTO user_subscriptions (user_id, plan_id)
-    VALUES (${DEMO_USER_ID}, 'free')
-    ON CONFLICT (user_id) DO NOTHING
-  `
+  // Sample workouts
+  for (const w of WORKOUTS) {
+    const pace =
+      w.distance_km && w.duration_min
+        ? (() => {
+            const p = w.duration_min / w.distance_km
+            const m = Math.floor(p)
+            return `${m}:${String(Math.round((p - m) * 60)).padStart(2, '0')}`
+          })()
+        : null
+    const data = {
+      type: w.type,
+      duration_min: w.duration_min,
+      distance_km: w.distance_km,
+      pace_per_km: pace,
+    }
+    await sql`
+      INSERT INTO skill_data (user_id, skill_id, entity_type, data, created_at)
+      VALUES (${OWNER_ID}, 'fitness', 'workout', ${sql.json(data)}, now() - (${w.daysAgo} || ' days')::interval)
+    `
+  }
 
   console.log('Seed complete.')
-  console.log(`  Demo user: ${DEMO_USER_ID} (demo@daemon.ai / demo1234)`)
-  console.log(`  Demo agent: ${DEMO_AGENT_ID}`)
+  console.log(`  Owner: ${OWNER_ID}, ${WORKOUTS.length} workouts, ${facts.length} profile facts`)
   await sql.end()
 }
 
