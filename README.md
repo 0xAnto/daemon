@@ -19,7 +19,7 @@ Daemon is a personal fitness-coaching assistant. It is a chat assistant that log
 3. **Prompt.** `AgentRuntime.buildSystemPrompt` (`services/agent-runtime/src/runtime.ts`) writes the system prompt from the rules, the profile facts, the episodes, the workouts, the training plan, and the fitness skill instructions.
 4. **Model call.** `OpenAIProvider` (`services/agent-runtime/src/llm/provider.ts`) calls the OpenAI Responses API with streaming. The model is `gpt-4.1-mini`.
 5. **Tool loop.** If the model calls tools, the runtime parses the arguments. `validateArgs` (`services/agent-runtime/src/tools/validate.ts`) checks them against the JSON Schema of the tool. The check covers only the top level: required keys, enums, types, number bounds, and string lengths. `ToolExecutor` runs the tool with a 10-second timeout. The runtime sends the results back to the model and calls it again. The loop stops after 5 rounds. If tools ran but the model wrote almost no text, the runtime makes one more call without tools to get a reply.
-6. **Stream.** The route writes each chunk as a server-sent event: `text_delta`, `tool_call_start`, `tool_call_delta`, `tool_call_end`, `tool_result`, `ui_mutation`, `done`, or `error`. The client reads the stream with `fetch` in `apps/web/src/lib/use-chat.ts`.
+6. **Stream.** The route writes each chunk as a server-sent event: `text_delta`, `tool_call_start`, `tool_call_delta`, `tool_call_end`, `tool_result`, `ui_mutation`, `done`, or `error`. The client reads the stream with `fetch` in `apps/web/src/lib/use-chat.ts`. If the client disconnects, Bun aborts the request signal. The runtime then cancels the OpenAI request and does not start another round.
 7. **Save.** The runtime saves the user message and the assistant reply to the `messages` table. After the reply, it stores the exchange as a new episode with an embedding. This step does not block the response.
 
 ### Episodic search
@@ -105,10 +105,8 @@ cd apps/web && npx tsc --noEmit                # type check, web client
 ## Limits
 
 - **One user, no login.** The auth middleware sets a fixed owner id on each request (`services/gateway/src/middleware/auth.ts`).
-- **No evaluation set.** No test measures the quality of the model replies or of the tool choices.
-- **No test of the agent loop.** The tests cover the mock provider, the tool registry, and the tool executor. They do not run `AgentRuntime`.
+- **No evaluation set.** No test measures the quality of the model replies or of the tool choices. The tests use a mock LLM provider and do not call the OpenAI API.
 - **Compaction is not connected.** `MemoryCompactionService` (`services/memory-service/src/compaction.ts`) has no caller.
 - **No vector index.** The `episodes` table has B-tree indexes only. Each search scores all episodes of the user.
-- **No cancellation.** When the browser tab closes, the model call and the tool loop continue to the end.
 - **Fixed model.** The model name `gpt-4.1-mini` is in the code (`services/agent-runtime/src/llm/provider.ts`). No setting changes it.
 - **`riskLevel` has no effect.** Each tool declares a `riskLevel`, but no code reads it.

@@ -15,7 +15,7 @@ services/memory-service/ — @daemon/memory-service: MemoryService (profile, epi
 skills/fitness/          — @daemon/skill-fitness: manifest, prompt, 5 tools
 skills/shared/           — update_profile, remove_profile
 apps/web/                — @daemon/web: React + Vite web client (port 4173)
-tests/                   — bun tests + MockLLMProvider fixture
+tests/                   — bun tests (registry, executor, agent loop, schemas) + MockLLMProvider fixture
 ```
 
 The gateway imports the runtime and the memory service directly. There is no message bus.
@@ -32,7 +32,8 @@ The gateway imports the runtime and the memory service directly. There is no mes
 2. System prompt — rules + profile + episodes + workouts + plan + skill instructions.
 3. Model call — `OpenAIProvider` calls the OpenAI Responses API (`gpt-4.1-mini`, fixed in code) with streaming.
 4. Tool loop — `validateArgs` checks the arguments against the JSON Schema of the tool (top level only), then `ToolExecutor` runs the tool (10 s timeout). Max 5 rounds. If tools ran and the reply text is shorter than 10 characters, the runtime makes one more call without tools.
-5. Post-processing — save messages to `messages`, then create an episode with an embedding (async, not awaited).
+5. Cancellation — `AgentInput.signal` (the request signal from `chat.ts`) goes to the OpenAI call. The runtime checks it before each round.
+6. Post-processing — save messages to `messages`, then create an episode with an embedding (async, not awaited).
 
 ## Tech Stack
 - Backend: Bun, Hono (SSE via `hono/streaming`), `openai` npm package, `postgres` npm package (raw parameterized SQL)
