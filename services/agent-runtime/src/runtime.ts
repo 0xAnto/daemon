@@ -16,8 +16,9 @@ import { MemoryService } from '@daemon/memory-service'
 
 const MAX_TOOL_ITERATIONS = 5
 
+type LLM = Pick<LLMRouter, 'chat'>
+
 export class AgentRuntime {
-  private llm: LLMRouter
   private contextAssembler: ContextAssembler
   private toolExecutor: ToolExecutor
   private skillManifests = new Map<string, SkillManifest>()
@@ -25,8 +26,8 @@ export class AgentRuntime {
   constructor(
     private memory: MemoryService,
     private toolRegistry: ToolRegistry,
+    private llm: LLM = new LLMRouter(),
   ) {
-    this.llm = new LLMRouter()
     this.contextAssembler = new ContextAssembler(memory)
     this.toolExecutor = new ToolExecutor(toolRegistry)
   }

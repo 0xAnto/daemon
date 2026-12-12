@@ -2,7 +2,9 @@ import { describe, test, expect } from 'bun:test'
 import { MockLLMProvider } from './fixtures/mock-provider'
 import { ToolRegistry } from '../services/agent-runtime/src/tools/registry'
 import { ToolExecutor } from '../services/agent-runtime/src/tools/executor'
-import type { ToolDefinition, ChatChunk } from '../packages/shared/src'
+import { AgentRuntime } from '../services/agent-runtime/src/runtime'
+import type { MemoryService } from '../services/memory-service/src/service'
+import type { ToolDefinition, ChatChunk, ChatParams, AgentConfig, StreamChunk } from '../packages/shared/src'
 
 // Simple test tool
 const echoTool: ToolDefinition = {
@@ -149,5 +151,42 @@ describe('ToolExecutor', () => {
 
     expect(result.error).toBeDefined()
     expect(result.error).toContain('intentionally failed')
+  })
+})
+
+describe('AgentRuntime tool loop', () => {
+  // In-memory stand-in for MemoryService: empty context, no-op writes.
+  const fakeMemory = {
+    assembleContext: async () => ({ profile: [], episodic: [], structured: [], recentConversation: [], systemPromptParts: [] }),
+    conversation: { append: async () => {} },
+    createEpisodeWithEmbedding: async () => {},
+  } as unknown as MemoryService
+
+  const config: AgentConfig = {
+    agentId: 'a1', userId: 'u1', name: 'Test', personality: {},
+    activeSkills: ['test'], modelTier: 'standard', currentMode: 'chat',
+  }
+  const input = { userId: 'u1', sessionId: 's1', message: 'echo hi' }
+
+  test('runs one tool call, feeds the result back, then streams the text answer', async () => {
+    const registry = new ToolRegistry()
+    registry.registerTool(echoTool)
+    const provider = new MockLLMProvider()
+    provider.addResponse(MockLLMProvider.toolCallResponse('tc_1', 'echo', { text: 'hi' }))
+    provider.addResponse(MockLLMProvider.textResponse('The tool echoed hi.'))
+    const seen: ChatParams[] = []
+    const llm = { chat: (p: ChatParams) => { seen.push(structuredClone(p)); return provider.chat(p) } }
+
+    const chunks: StreamChunk[] = []
+    for await (const c of new AgentRuntime(fakeMemory, registry, llm).execute(config, input)) chunks.push(c)
+
+    expect(provider.callCount).toBe(2)
+    expect(chunks.find((c) => c.type === 'tool_result')).toEqual({ type: 'tool_result', toolCallId: 'tc_1', result: { echoed: 'hi' } })
+    expect(chunks.filter((c) => c.type === 'text_delta')).toEqual([{ type: 'text_delta', text: 'The tool echoed hi.' }])
+    expect(chunks.at(-1)?.type).toBe('done')
+
+    // The second model call must carry the tool result.
+    const last = seen[1].messages.at(-1)!
+    expect(last.content).toEqual([{ type: 'tool_result', tool_use_id: 'tc_1', content: '{"echoed":"hi"}' }])
   })
 })
