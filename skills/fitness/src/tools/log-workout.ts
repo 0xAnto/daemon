@@ -1,6 +1,9 @@
 import type { ToolDefinition } from '@daemon/shared'
 import { getSql } from '@daemon/db'
 
+/** The one list of workout types. get_progress filters on the same list. */
+export const WORKOUT_TYPES = ['run', 'walk', 'cycling', 'swim', 'strength', 'yoga', 'hiit', 'other']
+
 export const logWorkout: ToolDefinition = {
   name: 'log_workout',
   description: 'Log a completed workout session. Call this when the user reports they did exercise.',
@@ -9,7 +12,7 @@ export const logWorkout: ToolDefinition = {
     properties: {
       type: {
         type: 'string',
-        enum: ['run', 'walk', 'cycling', 'swim', 'strength', 'yoga', 'hiit', 'other'],
+        enum: WORKOUT_TYPES,
         description: 'The type of workout',
       },
       duration_min: {

@@ -2,6 +2,9 @@ import { describe, test, expect } from 'bun:test'
 import { MockLLMProvider } from './fixtures/mock-provider'
 import { ToolRegistry } from '../services/agent-runtime/src/tools/registry'
 import { ToolExecutor } from '../services/agent-runtime/src/tools/executor'
+import { validateArgs } from '../services/agent-runtime/src/tools/validate'
+import { logWorkout } from '../skills/fitness/src/tools/log-workout'
+import { getProgress } from '../skills/fitness/src/tools/get-progress'
 import { AgentRuntime } from '../services/agent-runtime/src/runtime'
 import type { MemoryService } from '../services/memory-service/src/service'
 import type { ToolDefinition, ChatChunk, ChatParams, AgentConfig, StreamChunk } from '../packages/shared/src'
@@ -204,5 +207,14 @@ describe('AgentRuntime tool loop', () => {
 
     expect(provider.callCount).toBe(1)
     expect(chunks.some((c) => c.type === 'done')).toBe(false)
+  })
+})
+
+describe('fitness tool schemas', () => {
+  test('get_progress accepts every workout type that log_workout accepts', () => {
+    const logged = (logWorkout.parameters as any).properties.type.enum as string[]
+    for (const type of logged) {
+      expect(validateArgs(getProgress.parameters, { workout_type: type })).toBeNull()
+    }
   })
 })

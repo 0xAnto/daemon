@@ -1,5 +1,6 @@
 import type { ToolDefinition } from '@daemon/shared'
 import { getSql } from '@daemon/db'
+import { WORKOUT_TYPES } from './log-workout'
 
 export const getProgress: ToolDefinition = {
   name: 'get_progress',
@@ -9,7 +10,7 @@ export const getProgress: ToolDefinition = {
     properties: {
       workout_type: {
         type: 'string',
-        enum: ['run', 'weights', 'cycling', 'swim', 'other', 'all'],
+        enum: [...WORKOUT_TYPES, 'all'],
         description: 'Filter by workout type, or "all" for everything',
         default: 'all',
       },
