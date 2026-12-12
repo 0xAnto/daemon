@@ -19,6 +19,9 @@ export function useChat() {
   const abortRef = useRef<AbortController | null>(null)
   const initializedRef = useRef(false)
 
+  // Abort an in-flight reply on unmount.
+  useEffect(() => () => abortRef.current?.abort(), [])
+
   // Load existing session messages on mount
   useEffect(() => {
     if (initializedRef.current) return
@@ -74,9 +77,11 @@ export function useChat() {
 
       setMessages((prev) => [...prev, userMessage, assistantMessage])
       setIsStreaming(true)
+      const controller = new AbortController()
+      abortRef.current = controller
 
       try {
-        const stream = await api.chat(text.trim(), sessionId)
+        const stream = await api.chat(text.trim(), sessionId, controller.signal)
         const reader = stream.getReader()
 
         // Track tool calls in progress
@@ -175,6 +180,7 @@ export function useChat() {
           })
         }
       } catch (error) {
+        if (controller.signal.aborted) return // cancelled on purpose: not a connection error
         setMessages((prev) => {
           const updated = [...prev]
           const msgIndex = updated.findIndex((m) => m.id === assistantId)
@@ -211,6 +217,7 @@ export function useChat() {
   }, [isStreaming, messages, sendMessage])
 
   const clearMessages = useCallback(() => {
+    abortRef.current?.abort()
     setMessages([])
     const newId = crypto.randomUUID()
     setSessionId(newId)
@@ -220,6 +227,7 @@ export function useChat() {
 
   const switchSession = useCallback(async (id: string) => {
     if (id === sessionId) return
+    abortRef.current?.abort()
     setSessionId(id)
     localStorage.setItem(SESSION_KEY, id)
     setMessages([])

@@ -9,7 +9,7 @@ export class OpenAIProvider {
   }
 
   async *chat(params: ChatParams): AsyncGenerator<ChatChunk> {
-    const { messages, tools, maxTokens, systemPrompt } = params
+    const { messages, tools, maxTokens, systemPrompt, signal } = params
     const input = this.buildInput(messages, systemPrompt)
     const toolDefs = tools?.map(this.convertTool).filter(Boolean)
 
@@ -19,7 +19,7 @@ export class OpenAIProvider {
       tools: toolDefs?.length ? toolDefs as any : undefined,
       stream: true,
       ...(maxTokens ? { max_output_tokens: maxTokens } : {}),
-    })
+    }, { signal })
 
     let stopReason: 'end_turn' | 'tool_use' = 'end_turn'
     let inputTokens = 0

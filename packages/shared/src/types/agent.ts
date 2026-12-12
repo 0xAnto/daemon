@@ -13,6 +13,8 @@ export interface AgentInput {
   sessionId: string
   message: string
   skillId?: string
+  /** Aborts the run when the client disconnects. */
+  signal?: AbortSignal
 }
 
 export type UIMutation =

@@ -75,6 +75,7 @@ chat.post('/v1/chat', async (c) => {
     sessionId,
     message: body.message,
     skillId: 'fitness',
+    signal: c.req.raw.signal,
   }
 
   return streamSSE(c, async (stream) => {

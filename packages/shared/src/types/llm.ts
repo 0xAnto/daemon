@@ -12,6 +12,7 @@ export interface ChatParams {
   temperature?: number
   stream: boolean
   systemPrompt?: string
+  signal?: AbortSignal
 }
 
 export interface ChatMessage {

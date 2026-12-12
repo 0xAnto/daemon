@@ -189,4 +189,20 @@ describe('AgentRuntime tool loop', () => {
     const last = seen[1].messages.at(-1)!
     expect(last.content).toEqual([{ type: 'tool_result', tool_use_id: 'tc_1', content: '{"echoed":"hi"}' }])
   })
+
+  test('stops before the next model call when the signal aborts', async () => {
+    const controller = new AbortController()
+    const registry = new ToolRegistry()
+    registry.registerTool({ ...echoTool, execute: async () => { controller.abort(); return {} } })
+    const provider = new MockLLMProvider()
+    provider.addResponse(MockLLMProvider.toolCallResponse('tc_1', 'echo', { text: 'hi' }))
+    provider.addResponse(MockLLMProvider.textResponse('This reply must not be requested.'))
+
+    const chunks: StreamChunk[] = []
+    const run = new AgentRuntime(fakeMemory, registry, provider).execute(config, { ...input, signal: controller.signal })
+    for await (const c of run) chunks.push(c)
+
+    expect(provider.callCount).toBe(1)
+    expect(chunks.some((c) => c.type === 'done')).toBe(false)
+  })
 })

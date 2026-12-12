@@ -71,6 +71,8 @@ export class AgentRuntime {
     let fullAssistantText = ''
 
     while (iterations < MAX_TOOL_ITERATIONS) {
+      if (input.signal?.aborted) return // client gone: stop before the next model call
+
       // Call LLM
       let stopReason: 'end_turn' | 'tool_use' = 'end_turn'
       let currentText = ''
@@ -84,6 +86,7 @@ export class AgentRuntime {
         maxTokens: 4096,
         systemPrompt,
         stream: true,
+        signal: input.signal,
       })) {
         switch (chunk.type) {
           case 'text_delta':
@@ -192,6 +195,7 @@ export class AgentRuntime {
     }
 
     // 6b. Force follow-up if tools ran but model produced no/minimal text
+    if (input.signal?.aborted) return
     if (allToolResults.length > 0 && fullAssistantText.trim().length < 10) {
       messages.push({
         role: 'user',
@@ -205,6 +209,7 @@ export class AgentRuntime {
         maxTokens: 2048,
         systemPrompt,
         stream: true,
+        signal: input.signal,
       })) {
         switch (chunk.type) {
           case 'text_delta':

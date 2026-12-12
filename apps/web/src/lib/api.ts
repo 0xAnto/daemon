@@ -82,11 +82,12 @@ export const api = {
     return res.json()
   },
 
-  async chat(message: string, sessionId: string): Promise<ReadableStream<StreamChunk>> {
+  async chat(message: string, sessionId: string, signal?: AbortSignal): Promise<ReadableStream<StreamChunk>> {
     const res = await fetch(`${API_BASE}/v1/chat`, {
       method: 'POST',
       headers: JSON_HEADERS,
       body: JSON.stringify({ message, sessionId }),
+      signal,
     })
     if (!res.ok) throw new Error(`Chat request failed: ${res.status} ${res.statusText}`)
     if (!res.body) throw new Error('Response body is null — streaming not supported')
