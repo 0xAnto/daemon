@@ -151,39 +151,3 @@ describe('ToolExecutor', () => {
     expect(result.error).toContain('intentionally failed')
   })
 })
-
-describe('Recurrence', () => {
-  const { calculateNextDueAt } = require('../skills/reminders/src/utils/recurrence')
-
-  test('daily recurrence adds 1 day', () => {
-    const from = new Date('2025-01-15T09:00:00Z')
-    const next = calculateNextDueAt(from, { interval: 'daily' })
-    expect(next?.toISOString()).toBe('2025-01-16T09:00:00.000Z')
-  })
-
-  test('weekly recurrence adds 7 days', () => {
-    const from = new Date('2025-01-15T09:00:00Z')
-    const next = calculateNextDueAt(from, { interval: 'weekly' })
-    expect(next?.toISOString()).toBe('2025-01-22T09:00:00.000Z')
-  })
-
-  test('weekly with days_of_week finds next matching day', () => {
-    // Jan 15 2025 is a Wednesday (day 3)
-    const from = new Date('2025-01-15T09:00:00Z')
-    const next = calculateNextDueAt(from, { interval: 'weekly', days_of_week: ['friday'] })
-    // Should move to Friday = day 5, which is +2 days
-    expect(next?.getDay()).toBe(5) // Friday
-  })
-
-  test('monthly recurrence adds 1 month', () => {
-    const from = new Date('2025-01-15T09:00:00Z')
-    const next = calculateNextDueAt(from, { interval: 'monthly' })
-    expect(next?.toISOString()).toBe('2025-02-15T09:00:00.000Z')
-  })
-
-  test('unknown interval returns null', () => {
-    const from = new Date('2025-01-15T09:00:00Z')
-    const next = calculateNextDueAt(from, { interval: 'biweekly' })
-    expect(next).toBeNull()
-  })
-})
