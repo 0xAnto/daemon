@@ -1,6 +1,6 @@
 # Daemon
 
-Daemon is a personal fitness-coaching assistant. It is a chat assistant that logs my workouts and keeps my training plan. It is a solo side project (February 2026 – June 2026).
+Daemon is a personal fitness-coaching assistant. It is a chat assistant that logs my workouts and keeps my training plan.
 
 - A tool-calling agent loop on the OpenAI Responses API, with a step limit, JSON Schema checks of the tool arguments, and replies streamed as server-sent events.
 - Memory in Postgres with pgvector. It ranks past conversations by embedding similarity, recency, and importance, and packs them into the prompt under a token budget.
