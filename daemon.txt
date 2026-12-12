@@ -1,3 +1,7 @@
+NOTE: This is a historical design note. It describes the first, wider design
+of Daemon (February 2026). The code in this repository is the single-skill
+version: one fitness skill, one process, one user. For the current design, read README.md.
+
 (Daemon)Personal AI Operating System — Technical Architecture Blueprint
 
   ---

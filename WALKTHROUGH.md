@@ -1,3 +1,5 @@
+> **Historical design note.** This document describes the first, wider design of Daemon (February 2026). The code in this repository is the single-skill version: one fitness skill, one process, one user. For the current design, read [README.md](./README.md).
+
 # Daemon — Detailed Architecture Walkthrough
 
 This document walks through every layer of the Daemon system — from the PostgreSQL tables up through the agent runtime, API gateway, and into the React frontend. It explains how data flows, how the UI schema protocol works, and how to extend the system with new skills and components.
