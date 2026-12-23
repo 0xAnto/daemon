@@ -7,12 +7,15 @@
     "dev:web": "cd apps/web && npx vite",
     "dev:all": "docker compose up -d && (bun run dev & bun run dev:web)",
     "db:migrate": "bun run packages/db/src/migrate.ts",
+    "memory:embed": "bun services/memory-service/src/embed-episodes.ts",
     "db:seed": "bun run packages/db/src/seed.ts",
+    "kb:ingest": "bun services/knowledge-service/src/ingest.ts",
+    "eval:retrieval": "bun evals/retrieval.ts",
+    "typecheck": "bunx tsc --noEmit && cd apps/web && npx tsc --noEmit",
     "test": "bun test tests/"
   },
   "dependencies": {
     "hono": "^4.7.0",
-    "openai": "^6.21.0",
     "postgres": "^3.4.5",
     "ulid": "^2.3.0"
   },

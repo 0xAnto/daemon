@@ -1,72 +1,315 @@
-@import url('https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/geist";
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Custom variants */
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-checked {
+  &:where([data-state="checked"]),
+  &:where([data-checked]:not([data-checked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-unchecked {
+  &:where([data-state="unchecked"]),
+  &:where([data-unchecked]:not([data-unchecked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-selected {
+  &:where([data-selected="true"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-disabled {
+  &:where([data-disabled="true"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
+}
+
+@utility no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@custom-variant dark (&:is(.dark *));
+
+/* The week board has seven columns if its container is wide enough. */
+@custom-variant board {
+  @container board (min-width: 45rem) {
+    @slot;
+  }
+}
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Geist Variable', sans-serif;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-done: var(--done);
+    --color-track: var(--track);
+    --color-warning: var(--warning);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.508 0.118 165.612);
+    --primary-foreground: oklch(0.979 0.021 166.113);
+    --secondary: oklch(0.967 0.001 286.375);
+    --secondary-foreground: oklch(0.21 0.006 285.885);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chart-1: oklch(0.845 0.143 164.978);
+    --chart-2: oklch(0.696 0.17 162.48);
+    --chart-3: oklch(0.596 0.145 163.225);
+    --chart-4: oklch(0.508 0.118 165.612);
+    --chart-5: oklch(0.432 0.095 166.913);
+    --done: var(--chart-3);
+    --track: oklch(0.86 0 0);
+    --warning: oklch(0.6 0.13 65);
+    --type-run: #1f6fcb;
+    --type-walk: #1f6fcb;
+    --type-strength: #c9530f;
+    --type-cycling: #6a4ce2;
+    --type-swim: #008570;
+    --type-hiit: #c93f78;
+    --type-yoga: #96690a;
+    --radius: 0.625rem;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.596 0.145 163.225);
+    --sidebar-primary-foreground: oklch(0.979 0.021 166.113);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.432 0.095 166.913);
+    --primary-foreground: oklch(0.979 0.021 166.113);
+    --secondary: oklch(0.274 0.006 286.033);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.845 0.143 164.978);
+    --chart-2: oklch(0.696 0.17 162.48);
+    --chart-3: oklch(0.596 0.145 163.225);
+    --chart-4: oklch(0.508 0.118 165.612);
+    --chart-5: oklch(0.432 0.095 166.913);
+    --done: var(--chart-2);
+    --track: oklch(0.42 0 0);
+    --warning: oklch(0.8 0.15 75);
+    --type-run: #6aabf1;
+    --type-walk: #6aabf1;
+    --type-strength: #f28a55;
+    --type-cycling: #a99af3;
+    --type-swim: #2cc4a5;
+    --type-hiit: #ee7fac;
+    --type-yoga: #e0a526;
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.696 0.17 162.48);
+    --sidebar-primary-foreground: oklch(0.262 0.051 172.552);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+}
 
 @layer base {
   * {
-    @apply border-white/[0.06];
+    @apply border-border outline-ring/50;
   }
-  html,
-  body,
-  #root {
-    height: 100%;
+  html {
+    @apply font-sans;
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
   }
   body {
-    @apply bg-[#0b0b0d] text-zinc-200 antialiased;
-    font-feature-settings: 'ss01', 'cv01';
+    @apply bg-background text-foreground antialiased;
   }
 
-  /* The OS canvas: a near-black field with a single soft overhead glow */
-  #root {
-    background:
-      radial-gradient(120% 80% at 50% -10%, rgba(255, 255, 255, 0.035), transparent 60%),
-      #0b0b0d;
-  }
-
-  ::selection {
-    @apply bg-white/15 text-white;
-  }
-
-  ::-webkit-scrollbar {
-    @apply w-1.5 h-1.5;
-  }
-  ::-webkit-scrollbar-track {
-    @apply bg-transparent;
-  }
-  ::-webkit-scrollbar-thumb {
-    @apply bg-white/10 rounded-full;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    @apply bg-white/20;
-  }
-
-  :focus-visible {
-    @apply outline-none ring-1 ring-white/25 ring-offset-1 ring-offset-[#0b0b0d];
-  }
-  input:focus-visible,
-  textarea:focus-visible {
-    @apply ring-0 ring-offset-0;
+  @media (pointer: coarse) {
+    /* A button that opens a menu has the data-slot of the menu, but keeps its size. */
+    :is(a, button)[data-size],
+    [data-slot='sidebar-menu-button'],
+    [data-slot='tabs-list'],
+    [data-slot='dropdown-menu-item'],
+    [data-slot='dropdown-menu-radio-item'] {
+      min-height: 2.75rem;
+    }
+    button[data-size^='icon'] {
+      min-width: 2.75rem;
+    }
   }
 }
 
-/* Component reveal — quiet, no bounce */
-@keyframes component-appear {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
+@layer components {
+  .markdown {
+    @apply space-y-3 leading-relaxed break-words;
+
+    h1,
+    h2,
+    h3,
+    h4 {
+      @apply mt-5 font-semibold first:mt-0;
+    }
+    ul {
+      @apply list-disc space-y-1 pl-5;
+    }
+    ol {
+      @apply list-decimal space-y-1 pl-5;
+    }
+    li > ul,
+    li > ol {
+      @apply mt-1;
+    }
+    a {
+      @apply font-medium underline underline-offset-4;
+    }
+    blockquote {
+      @apply border-l-2 pl-4 text-muted-foreground;
+    }
+    code {
+      @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.9em];
+    }
+    pre {
+      @apply overflow-x-auto rounded-lg border bg-muted p-3 text-xs;
+    }
+    pre code {
+      @apply bg-transparent p-0;
+    }
+    table {
+      @apply w-full border-collapse text-sm;
+    }
+    th,
+    td {
+      @apply border-b px-3 py-2 text-left align-top;
+    }
+    th {
+      @apply font-medium;
+    }
+    hr {
+      @apply border-t;
+    }
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-.component-enter {
-  animation: component-appear 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Hairline divider used across the OS chrome */
-.hairline {
-  @apply border-white/[0.07];
+/* Unlayered, so that it wins over the outline-none utilities of the components. */
+:where(a, button, input, summary, [role='tab'], [role='menuitem'], [role='menuitemradio']):focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

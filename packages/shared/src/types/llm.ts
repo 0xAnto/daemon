@@ -1,29 +1,17 @@
-export type ModelTier = 'fast' | 'standard' | 'powerful'
-
-export type ModelSpec =
-  | { tier: ModelTier }
-  | { provider: string; model: string }
-
 export interface ChatParams {
-  model: ModelSpec
   messages: ChatMessage[]
   tools?: LLMToolDef[]
-  maxTokens: number
-  temperature?: number
-  stream: boolean
+  /** 'none' makes the model answer in text. The tools stay in the request, so that the prompt cache stays valid. */
+  toolChoice?: 'auto' | 'none'
   systemPrompt?: string
   signal?: AbortSignal
 }
 
-export interface ChatMessage {
-  role: 'user' | 'assistant'
-  content: string | ContentBlock[]
-}
-
-export type ContentBlock =
-  | { type: 'text'; text: string }
-  | { type: 'tool_use'; id: string; name: string; input: unknown }
-  | { type: 'tool_result'; tool_use_id: string; content: string }
+export type ChatMessage =
+  | { role: 'user' | 'assistant'; content: string }
+  /** The raw output items of a model call. Send them back unchanged and in order. */
+  | { role: 'output'; items: unknown[] }
+  | { role: 'tool'; toolCallId: string; content: string }
 
 export interface LLMToolDef {
   name: string
@@ -34,10 +22,18 @@ export interface LLMToolDef {
 export type ChatChunk =
   | { type: 'text_delta'; text: string }
   | { type: 'tool_use_start'; id: string; name: string }
-  | { type: 'tool_use_delta'; partialJson: string }
-  | { type: 'tool_use_end' }
-  | { type: 'message_stop'; stopReason: 'end_turn' | 'tool_use'; usage: { inputTokens: number; outputTokens: number } }
+  | { type: 'tool_use_delta'; id: string; partialJson: string }
+  | { type: 'tool_use_end'; id: string; name: string; arguments: string }
+  | { type: 'message_stop'; outputItems: unknown[]; usage: ModelUsage }
 
+export interface ModelUsage {
+  inputTokens: number
+  outputTokens: number
+  /** The price that the API reports, if it reports one. */
+  costUsd?: number
+}
+
+/** Throws when the model call fails, so a normal end always has a `message_stop`. */
 export interface LLMProvider {
   chat(params: ChatParams): AsyncGenerator<ChatChunk>
 }

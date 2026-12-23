@@ -1,12 +1,26 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { ToolDefinition } from '@daemon/shared'
 import { getSql } from '@daemon/db'
+import { loadWorkouts } from '../data'
+import { dateIn, isValidDate } from '../domain/dates'
+import { normalizeExercise, personalRecords } from '../domain/strength'
+import { CARDIO_TYPES, WORKOUT_TYPES, formatPace, type Exercise, type Workout } from '../domain/workout'
 
-/** The one list of workout types. get_progress filters on the same list. */
-export const WORKOUT_TYPES = ['run', 'walk', 'cycling', 'swim', 'strength', 'yoga', 'hiit', 'other']
+export { WORKOUT_TYPES }
+
+/** The content of a workout without its notes: the model writes them in different words each time. */
+const content = ({ date, type, duration_min, distance_km, exercises }: Omit<Workout, 'id'>) => ({
+  date,
+  type,
+  duration_min: duration_min ?? null,
+  distance_km: distance_km ?? null,
+  exercises: exercises ?? [],
+})
 
 export const logWorkout: ToolDefinition = {
   name: 'log_workout',
-  description: 'Log a completed workout session. Call this when the user reports they did exercise.',
+  description:
+    'Log a completed workout session. Call this when the user reports they did exercise. For strength work, give each exercise with its sets. A run, walk, cycling or swim needs duration_min or distance_km. The result lists new personal_records.',
   parameters: {
     type: 'object',
     properties: {
@@ -19,7 +33,7 @@ export const logWorkout: ToolDefinition = {
         type: 'number',
         minimum: 1,
         maximum: 480,
-        description: 'Duration in minutes',
+        description: 'Duration in minutes. Omit if the user did not say it.',
       },
       distance_km: {
         type: 'number',
@@ -29,8 +43,31 @@ export const logWorkout: ToolDefinition = {
       },
       exercises: {
         type: 'array',
-        items: { type: 'string' },
-        description: 'List of exercises performed (for strength/other)',
+        description: 'Exercises with their sets. "bench 3x5 at 80 kg" is one exercise with three sets.',
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', minLength: 1, maxLength: 80 },
+            sets: {
+              type: 'array',
+              minItems: 1,
+              items: {
+                type: 'object',
+                properties: {
+                  reps: { type: 'integer', minimum: 1, maximum: 1000 },
+                  weight_kg: {
+                    type: 'number',
+                    minimum: 0,
+                    maximum: 1000,
+                    description: 'Load on the bar, or added load for a bodyweight exercise. Omit for body weight only.',
+                  },
+                },
+                required: ['reps'],
+              },
+            },
+          },
+          required: ['name', 'sets'],
+        },
       },
       notes: {
         type: 'string',
@@ -41,48 +78,68 @@ export const logWorkout: ToolDefinition = {
         type: 'string',
         description: 'Date the workout happened, as YYYY-MM-DD. Omit for today; set it for a past/backdated workout (e.g. "yesterday", "last Monday").',
       },
+      repeated: {
+        type: 'boolean',
+        description: 'True only if the user says that they did the same workout two times on that day.',
+      },
     },
-    required: ['type', 'duration_min'],
+    required: ['type'],
   },
   skillId: 'fitness',
-  riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
-    const input = params as Record<string, unknown>
+    const input = params as Partial<Omit<Workout, 'exercises'>> & { exercises?: Exercise[]; repeated?: boolean }
+    const type = input.type as string
     const sql = getSql()
 
-    const dateStr = typeof input.date === 'string' ? input.date.trim() : null
-    if (dateStr && !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-      return { success: false, message: `Invalid date "${dateStr}". Use YYYY-MM-DD format.` }
+    const givenDate = input.date?.trim()
+    if (givenDate && !isValidDate(givenDate)) {
+      return { success: false, message: `Invalid date "${givenDate}". Use a real date in YYYY-MM-DD format.` }
     }
-    // Backdated workouts land at noon that day; "today" keeps the real time so it reads "just now".
-    const createdAt = dateStr ? `${dateStr}T12:00:00Z` : new Date().toISOString()
+    if (givenDate && givenDate > dateIn(ctx.timezone)) {
+      return { success: false, message: `${givenDate} is in the future. Log a workout after it is done.` }
+    }
+    if (CARDIO_TYPES.includes(type) && !input.duration_min && !input.distance_km) {
+      return { success: false, message: `A ${type} workout needs a duration or a distance.` }
+    }
 
-    const workoutData: Record<string, unknown> = {
-      type: input.type,
+    const data = {
+      type,
       duration_min: input.duration_min,
       distance_km: input.distance_km,
-      exercises: input.exercises,
+      pace_per_km:
+        input.duration_min && input.distance_km ? formatPace(input.duration_min, input.distance_km) : undefined,
+      exercises: input.exercises?.map((e) => ({ name: normalizeExercise(e.name), sets: e.sets })),
       notes: input.notes,
-      date: dateStr ?? new Date().toISOString().split('T')[0],
+      date: givenDate || dateIn(ctx.timezone),
     }
+    // A backdated workout lands at noon of that day. Today keeps the real time.
+    const createdAt = givenDate ? `${givenDate}T12:00:00Z` : new Date().toISOString()
 
-    if (input.distance_km && input.duration_min) {
-      const paceDecimal = (input.duration_min as number) / (input.distance_km as number)
-      const paceMin = Math.floor(paceDecimal)
-      const paceSec = Math.round((paceDecimal - paceMin) * 60)
-      workoutData.pace_per_km = `${paceMin}:${String(paceSec).padStart(2, '0')}`
+    const previous = await loadWorkouts(ctx.userId, ctx.timezone)
+    // A retry of a stopped turn can send the same workout again.
+    if (!input.repeated && previous.some((workout) => isDeepStrictEqual(content(workout), content(data)))) {
+      return {
+        success: true,
+        message: `This ${type} workout on ${data.date} is already in the log. It was not added again.`,
+      }
     }
-
     const [row] = await sql`
       INSERT INTO skill_data (user_id, skill_id, entity_type, data, created_at)
-      VALUES (${ctx.userId}, 'fitness', 'workout', ${sql.json(workoutData as Record<string, any>)}, ${createdAt}::timestamptz)
+      VALUES (${ctx.userId}, 'fitness', 'workout', ${sql.json(data as Record<string, any>)}, ${createdAt}::timestamptz)
       RETURNING id
     `
+
+    const details = [
+      data.duration_min ? `${data.duration_min} min` : null,
+      data.distance_km ? `${data.distance_km} km` : null,
+      data.exercises?.length ? data.exercises.map((e) => e.name).join(', ') : null,
+    ].filter(Boolean)
 
     return {
       success: true,
       workout_id: row.id,
-      message: `Logged ${input.type} workout (${input.duration_min} min${input.distance_km ? `, ${input.distance_km}km` : ''})${dateStr ? ` on ${dateStr}` : ''}`,
+      message: `Logged ${type} workout on ${data.date}${details.length ? ` (${details.join('; ')})` : ''}.`,
+      personal_records: personalRecords(previous, { ...data, id: row.id }),
     }
   },
 }

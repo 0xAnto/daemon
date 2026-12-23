@@ -1,9 +1,17 @@
 import type { ToolDefinition } from '@daemon/shared'
 import { getSql } from '@daemon/db'
+import { workoutLine } from '../context'
+import { activePlan, loadPlans, loadWorkouts } from '../data'
+import { dateIn } from '../domain/dates'
+import { planStatus } from '../domain/plan'
+
+const isGoal = (category: string, key: string) =>
+  category === 'goals' || (category === 'fitness' && (key === 'goal' || key.endsWith('_goal')))
 
 export const getPlan: ToolDefinition = {
   name: 'get_plan',
-  description: 'Get the user\'s current fitness plan, goals, and active training plan. Call this when the user asks about their plan, goals, what they should do next, or today\'s workout. ALWAYS call this before save_training_plan to check for existing plans.',
+  description:
+    'Get the active training plan, the IDs of all plans, and health facts. focus "today" gives today\'s sessions, "this_week" gives the week with the id and the status of each session, "goals" gives the user\'s goals and a plan overview.',
   parameters: {
     type: 'object',
     properties: {
@@ -13,81 +21,69 @@ export const getPlan: ToolDefinition = {
         description: 'What aspect of the plan to retrieve',
         default: 'goals',
       },
+      week: {
+        type: 'integer',
+        minimum: 1,
+        description: 'Only for focus "this_week": the week number of the plan, for example current_week + 1 for next week. Omit for the current week.',
+      },
     },
     required: [],
   },
   skillId: 'fitness',
-  riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
-    const sql = getSql()
-
-    const [facts, recentWorkouts, allPlans, activePlansResult] = await Promise.all([
-      sql`
-        SELECT category, key, value
-        FROM profile_memory
-        WHERE user_id = ${ctx.userId}
-      `,
-      sql`
-        SELECT id, data, created_at
-        FROM skill_data
-        WHERE user_id = ${ctx.userId}
-          AND skill_id = 'fitness'
-          AND entity_type = 'workout'
-        ORDER BY created_at DESC
-        LIMIT 5
-      `,
-      sql`
-        SELECT id, data, created_at
-        FROM skill_data
-        WHERE user_id = ${ctx.userId}
-          AND skill_id = 'fitness'
-          AND entity_type = 'training_plan'
-        ORDER BY created_at DESC
-        LIMIT 5
-      `,
-      sql`
-        SELECT id, data->>'name' as name, data->>'goal' as goal, data->>'weeks' as weeks
-        FROM skill_data
-        WHERE user_id = ${ctx.userId}
-          AND skill_id = 'fitness'
-          AND entity_type = 'training_plan'
-          AND (data->>'active')::boolean = true
-        ORDER BY created_at DESC
-        LIMIT 1
-      `,
+    const { focus = 'goals', week } = (params ?? {}) as { focus?: string; week?: number }
+    const [facts, plans, workouts] = await Promise.all([
+      getSql()`SELECT category, key, value FROM profile_memory WHERE user_id = ${ctx.userId}`,
+      loadPlans(ctx.userId),
+      loadWorkouts(ctx.userId, ctx.timezone),
     ])
+    const today = dateIn(ctx.timezone)
+    const row = activePlan(plans)
+    const plan = row ? planStatus(row, workouts, today, ctx.timezone) : null
 
-    const goals = facts
-      .filter((f) => f.category === 'goals')
-      .map((g) => ({ key: g.key, value: g.value }))
+    const common = {
+      date: today,
+      plan_id: plan?.id ?? null,
+      plans: plans.map((p) => ({ id: p.id, name: p.data.name as string, active: p.data.active === true })),
+      health_context: facts.filter((f) => f.category === 'health').map((f) => ({ key: f.key, value: f.value })),
+    }
+    const sessions = plan?.schedule.flatMap((w) => w.sessions.map(({ id, ...session }) => session)) ?? []
 
-    const healthFacts = facts
-      .filter((f) => f.category === 'health')
-      .map((h) => ({ key: h.key, value: h.value }))
+    if (focus === 'today') {
+      return {
+        ...common,
+        sessions_today: sessions.filter((s) => s.date === today),
+        next_session: sessions.find((s) => s.date > today && s.status === 'upcoming') ?? null,
+        workouts_today: workouts.filter((w) => w.date === today).map(workoutLine),
+      }
+    }
 
-    const workoutItems = recentWorkouts.map((w) => ({
-      ...(w.data as Record<string, unknown>),
-      createdAt: w.created_at,
-    }))
+    const position = plan && {
+      name: plan.name,
+      current_week: plan.currentWeek,
+      weeks: plan.weeks,
+      sessions_done_since_start: plan.completed,
+      sessions_due_since_start: plan.planned,
+    }
 
-    // Get active training plan if any
-    const activePlan = activePlansResult.length > 0
-      ? allPlans.find((p) => (p.data as Record<string, unknown>).active)?.data as Record<string, unknown> | null
-      : null
-
-    const planNames = allPlans.map((p) => (p.data as Record<string, unknown>).name as string)
+    if (focus === 'this_week') {
+      return {
+        ...common,
+        plan: position,
+        week: plan?.schedule.find((w) => w.week === (week ?? plan.currentWeek)) ?? null,
+      }
+    }
 
     return {
-      goals,
-      health_context: healthFacts,
-      recent_workouts: workoutItems.slice(0, 3),
-      active_training_plan: activePlan,
-      has_active_plan: activePlansResult.length > 0,
-      plan_count: allPlans.length,
-      plan_names: planNames,
-      suggestion: activePlan
-        ? 'The user has an active training plan. Reference it when advising. Do NOT create a new plan unless the user explicitly asks for one — and if they do, ask before replacing the current plan.'
-        : 'Based on the user\'s goals and recent activity, suggest an appropriate next workout. Consider creating a structured training plan using save_training_plan.',
+      ...common,
+      goals: facts.filter((f) => isGoal(f.category, f.key)).map((f) => ({ key: f.key, value: f.value })),
+      plan: plan && {
+        ...position,
+        goal: plan.goal,
+        start_date: plan.startDate,
+        notes: plan.notes,
+        week_focus: plan.schedule.map((w) => `${w.week}: ${w.focus}`),
+      },
     }
   },
 }

@@ -4,7 +4,9 @@ import { getProgress } from './tools/get-progress'
 import { getPlan } from './tools/get-plan'
 import { saveTrainingPlan } from './tools/save-training-plan'
 import { deleteTrainingPlan } from './tools/delete-training-plan'
+import { moveSessionTool } from './tools/move-session'
 import { FITNESS_SYSTEM_PROMPT } from './prompts'
+import { buildFitnessContext } from './context'
 
 export const fitnessManifest: SkillManifest = {
   id: 'fitness',
@@ -17,10 +19,9 @@ export const fitnessManifest: SkillManifest = {
     role: 'You are a certified personal trainer and fitness coach.',
     tone: 'encouraging, knowledgeable, concise',
     instructions: FITNESS_SYSTEM_PROMPT,
-    modelTier: 'standard',
   },
 
-  tools: [logWorkout, getProgress, getPlan, saveTrainingPlan, deleteTrainingPlan],
+  tools: [logWorkout, getProgress, getPlan, saveTrainingPlan, moveSessionTool, deleteTrainingPlan],
 
   memorySchema: {
     entityTypes: [
@@ -32,7 +33,10 @@ export const fitnessManifest: SkillManifest = {
             type: { type: 'string' },
             duration_min: { type: 'number' },
             distance_km: { type: 'number' },
-            exercises: { type: 'array', items: { type: 'string' } },
+            exercises: {
+              type: 'array',
+              items: { type: 'object', properties: { name: { type: 'string' }, sets: { type: 'array' } } },
+            },
             notes: { type: 'string' },
             date: { type: 'string' },
             pace_per_km: { type: 'string' },
@@ -48,6 +52,7 @@ export const fitnessManifest: SkillManifest = {
             goal: { type: 'string' },
             weeks: { type: 'number' },
             sessions_per_week: { type: 'number' },
+            start_date: { type: 'string' },
             schedule: { type: 'array' },
             notes: { type: 'string' },
             active: { type: 'boolean' },
@@ -60,4 +65,6 @@ export const fitnessManifest: SkillManifest = {
   },
 
   permissions: [],
+
+  buildContext: buildFitnessContext,
 }

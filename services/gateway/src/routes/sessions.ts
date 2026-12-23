@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
-import { getSql } from '@daemon/db'
+import { getSql, type Sql } from '@daemon/db'
 import type { AuthEnv } from '../middleware/auth'
+import { isUuid, readJson } from '../request'
 
 const sessions = new Hono<AuthEnv>()
 
@@ -40,75 +41,24 @@ sessions.get('/v1/sessions', async (c) => {
   }
 })
 
-// Get or create the active session for the user's main chat
-sessions.get('/v1/sessions/active', async (c) => {
-  try {
-    const userId = c.get('userId')
-    const sql = getSql()
-
-    const result = await sql`
-      SELECT id as session_id, last_activity as last_message_at
-      FROM sessions
-      WHERE user_id = ${userId}
-      ORDER BY last_activity DESC
-      LIMIT 1
-    `
-
-    if (result.length > 0) {
-      return c.json({ sessionId: result[0].session_id })
-    }
-
-    const { randomUUID } = await import('crypto')
-    const sessionId = randomUUID()
-    return c.json({ sessionId })
-  } catch (err) {
-    console.error('Active session error:', err)
-    const { randomUUID } = await import('crypto')
-    return c.json({ sessionId: randomUUID() })
-  }
-})
-
 // Get messages for a specific session
 sessions.get('/v1/sessions/:sessionId/messages', async (c) => {
   try {
     const userId = c.get('userId')
     const sessionId = c.req.param('sessionId')
-    const sql = getSql()
+    if (!isUuid(sessionId)) return c.json({ error: 'Session not found' }, 404)
 
-    const result = await sql`
-      SELECT id, user_id, session_id, role, content, skill_id, token_count, created_at
+    const messages = await getSql()`
+      SELECT id, role, content, metadata, created_at AS "createdAt"
       FROM messages
       WHERE user_id = ${userId} AND session_id = ${sessionId}
       ORDER BY created_at ASC
     `
 
-    return c.json({ messages: result })
+    return c.json({ messages })
   } catch (err) {
     console.error('Session messages error:', err)
     return c.json({ messages: [], error: 'Failed to fetch messages' }, 500)
-  }
-})
-
-// Create a new session (accepts client-provided id)
-sessions.post('/v1/sessions', async (c) => {
-  try {
-    const userId = c.get('userId')
-    const body = await c.req.json<{ id?: string }>().catch(() => ({})) as { id?: string }
-    const sql = getSql()
-
-    const { randomUUID } = await import('crypto')
-    const sessionId = body.id ?? randomUUID()
-
-    await sql`
-      INSERT INTO sessions (id, user_id)
-      VALUES (${sessionId}, ${userId})
-      ON CONFLICT (id) DO NOTHING
-    `
-
-    return c.json({ sessionId })
-  } catch (err) {
-    console.error('Session create error:', err)
-    return c.json({ error: 'Failed to create session' }, 500)
   }
 })
 
@@ -117,13 +67,16 @@ sessions.patch('/v1/sessions/:id', async (c) => {
   try {
     const userId = c.get('userId')
     const id = c.req.param('id')
-    const body = await c.req.json<{ title: string }>()
-    const sql = getSql()
+    const title = (await readJson(c))?.title
+    if (typeof title !== 'string' || !title.trim()) return c.json({ error: 'title is required' }, 400)
+    if (!isUuid(id)) return c.json({ error: 'Session not found' }, 404)
 
-    await sql`
-      UPDATE sessions SET title = ${body.title}
+    const [session] = await getSql()`
+      UPDATE sessions SET title = ${title.trim()}
       WHERE id = ${id} AND user_id = ${userId}
+      RETURNING id
     `
+    if (!session) return c.json({ error: 'Session not found' }, 404)
 
     return c.json({ success: true })
   } catch (err) {
@@ -132,15 +85,22 @@ sessions.patch('/v1/sessions/:id', async (c) => {
   }
 })
 
-// Delete a session and its messages
+// Delete a session with its messages, memories, approvals, and runs
 sessions.delete('/v1/sessions/:id', async (c) => {
   try {
     const userId = c.get('userId')
     const id = c.req.param('id')
-    const sql = getSql()
+    if (!isUuid(id)) return c.json({ error: 'Session not found' }, 404)
 
-    await sql`DELETE FROM messages WHERE session_id = ${id} AND user_id = ${userId}`
-    await sql`DELETE FROM sessions WHERE id = ${id} AND user_id = ${userId}`
+    await getSql().begin(async (tx) => {
+      const sql = tx as unknown as Sql // the postgres types drop the call signature
+      // First, so that this waits for a write in progress, and later writes find no session. See `withSession`.
+      await sql`DELETE FROM sessions WHERE id = ${id} AND user_id = ${userId}`
+      await sql`DELETE FROM messages WHERE session_id = ${id} AND user_id = ${userId}`
+      await sql`DELETE FROM episodes WHERE metadata->>'session_id' = ${id} AND user_id = ${userId}`
+      await sql`DELETE FROM approvals WHERE session_id = ${id} AND user_id = ${userId}`
+      await sql`DELETE FROM agent_runs WHERE session_id = ${id} AND user_id = ${userId}`
+    })
 
     return c.json({ success: true })
   } catch (err) {

@@ -25,26 +25,8 @@ export interface Episode {
   metadata: Record<string, unknown>
 }
 
-export interface TokenBudget {
-  profile: number
-  episodic: number
-  structured: number
-  conversation: number
-  system: number
-}
-
 export interface AssembledContext {
   profile: ProfileFact[]
   episodic: Episode[]
-  structured: { id: string; entityType: string; data: Record<string, unknown>; createdAt: Date }[]
-  recentConversation: { role: string; content: string }[]
-  systemPromptParts: string[]
-}
-
-export interface ContextAssemblyParams {
-  userId: string
-  skillId: string | null
-  query: string
-  tokenBudget: TokenBudget
-  sessionId: string
+  recentConversation: { role: 'user' | 'assistant'; content: string }[]
 }

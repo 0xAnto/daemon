@@ -1,188 +1,111 @@
-import type { StreamChunk, ProfileFact, Episode, WorkoutRecord, TrainingPlan, SkillInfo, Session } from '@/types'
+import type {
+  AgentRun,
+  Approval,
+  Day,
+  Episode,
+  LiftHistory,
+  MessageMetadata,
+  PlanView,
+  ProfileFact,
+  Session,
+  StreamChunk,
+  WorkoutRecord,
+} from '@/types'
 
-const API_BASE = '' // Vite proxy handles /v1 -> localhost:3000
+const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
-/**
- * Parse an SSE stream from a fetch Response into StreamChunk objects.
- * The backend sends: event: <type>\ndata: <json>\n\n
- */
-function parseSSEStream(response: Response): ReadableStream<StreamChunk> {
-  const reader = response.body!.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-
-  return new ReadableStream<StreamChunk>({
-    async pull(controller) {
-      while (true) {
-        const { done, value } = await reader.read()
-
-        if (done) {
-          controller.close()
-          return
-        }
-
-        buffer += decoder.decode(value, { stream: true })
-
-        const messages = buffer.split('\n\n')
-        buffer = messages.pop() ?? ''
-
-        for (const message of messages) {
-          if (!message.trim()) continue
-
-          let data: string | null = null
-          for (const line of message.split('\n')) {
-            if (line.startsWith('data:')) {
-              data = line.slice(5).trim()
-            }
-          }
-
-          if (data) {
-            try {
-              const chunk = JSON.parse(data) as StreamChunk
-              controller.enqueue(chunk)
-              if (chunk.type === 'done' || chunk.type === 'error') {
-                controller.close()
-                reader.cancel()
-                return
-              }
-            } catch {
-              // Skip malformed JSON
-            }
-          }
-        }
-      }
-    },
-    cancel() {
-      reader.cancel()
-    },
-  })
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
 }
 
-const JSON_HEADERS = { 'Content-Type': 'application/json' }
+async function send(path: string, init?: RequestInit & { json?: unknown }): Promise<Response> {
+  const { json, ...rest } = init ?? {}
+  const res = await fetch(path, {
+    ...rest,
+    ...(json === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) }),
+  }).catch((err) => {
+    if (rest.signal?.aborted) throw err
+    throw new ApiError('The server does not answer. Check that the backend runs.', 0)
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new ApiError(body?.error ?? `The server returned an error (${res.status}).`, res.status)
+  }
+  return res
+}
+
+async function request<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
+  return (await send(path, init)).json()
+}
+
+/** Reads `data:` lines from the SSE body. */
+async function* readChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamChunk> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.startsWith('data:')) yield JSON.parse(line.slice(5))
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+}
 
 export const api = {
-  // --- Skills ---
-
-  async getSkills(): Promise<SkillInfo[]> {
-    const res = await fetch(`${API_BASE}/v1/skills`)
-    if (!res.ok) throw new Error(`Failed to fetch skills: ${res.status}`)
-    const data = await res.json()
-    return data.skills ?? []
+  /** Resolves when the server accepts the message. */
+  async chat(message: string, sessionId: string, signal: AbortSignal): Promise<AsyncGenerator<StreamChunk>> {
+    const res = await send('/v1/chat', { method: 'POST', json: { message, sessionId, timezone }, signal })
+    return readChunks(res.body!)
   },
 
-  // --- Chat ---
+  getSessions: async () => (await request<{ sessions: Session[] }>('/v1/sessions')).sessions,
+  getMessages: async (sessionId: string) =>
+    (
+      await request<{
+        messages: { id: string; role: 'user' | 'assistant'; content: string; metadata?: MessageMetadata; createdAt: string }[]
+      }>(`/v1/sessions/${sessionId}/messages`)
+    ).messages,
+  renameSession: (id: string, title: string) => request(`/v1/sessions/${id}`, { method: 'PATCH', json: { title } }),
+  deleteSession: (id: string) => request(`/v1/sessions/${id}`, { method: 'DELETE' }),
 
-  async createSession(id: string): Promise<{ sessionId: string }> {
-    const res = await fetch(`${API_BASE}/v1/sessions`, {
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ id }),
-    })
-    if (!res.ok) throw new Error(`Failed to create session: ${res.status}`)
-    return res.json()
-  },
+  getApprovals: async (sessionId: string) =>
+    (await request<{ approvals: Approval[] }>(`/v1/approvals?sessionId=${sessionId}`)).approvals,
+  decide: (id: string, decision: 'approve' | 'reject') =>
+    request<{ approval: Approval; message: string }>(`/v1/approvals/${id}`, { method: 'POST', json: { decision } }),
+  getApprovalPlan: (id: string) =>
+    request<{ current: PlanView | null; proposed: PlanView }>(
+      `/v1/approvals/${id}/plan?timezone=${encodeURIComponent(timezone)}`,
+    ),
 
-  async chat(message: string, sessionId: string, signal?: AbortSignal): Promise<ReadableStream<StreamChunk>> {
-    const res = await fetch(`${API_BASE}/v1/chat`, {
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ message, sessionId }),
-      signal,
-    })
-    if (!res.ok) throw new Error(`Chat request failed: ${res.status} ${res.statusText}`)
-    if (!res.body) throw new Error('Response body is null — streaming not supported')
-    return parseSSEStream(res)
-  },
+  getRuns: async () => (await request<{ runs: AgentRun[] }>('/v1/runs?limit=50')).runs,
+  getRun: async (id: string) => (await request<{ run: AgentRun }>(`/v1/runs/${id}`)).run,
 
-  // --- Memory ---
+  getPlan: async () =>
+    (await request<{ plan: PlanView | null }>(`/v1/fitness/plan?timezone=${encodeURIComponent(timezone)}`)).plan,
+  moveSession: async (body: { planId: string; sessionId: string; fromDay: Day; toDay: Day }) =>
+    (await request<{ plan: PlanView }>('/v1/fitness/plan/move', { method: 'POST', json: { ...body, timezone } })).plan,
+  completeSession: (body: { planId: string; sessionId: string; durationMin?: number; distanceKm?: number; notes?: string }) =>
+    request<{ plan: PlanView; workoutId: string }>('/v1/fitness/plan/complete', { method: 'POST', json: { ...body, timezone } }),
+  deleteWorkout: (id: string) => request(`/v1/fitness/workouts/${id}`, { method: 'DELETE' }),
+  getStrength: async () => (await request<{ lifts: LiftHistory[] }>('/v1/fitness/strength')).lifts,
+  getWorkouts: async () => (await request<{ workouts: WorkoutRecord[] }>('/v1/memory/workouts')).workouts,
 
-  async getProfile(): Promise<ProfileFact[]> {
-    const res = await fetch(`${API_BASE}/v1/memory/profile`)
-    if (!res.ok) throw new Error(`Failed to fetch profile: ${res.status}`)
-    const data = await res.json()
-    return data.facts ?? []
-  },
-
-  async getEpisodes(): Promise<Episode[]> {
-    const res = await fetch(`${API_BASE}/v1/memory/episodes`)
-    if (!res.ok) throw new Error(`Failed to fetch episodes: ${res.status}`)
-    const data = await res.json()
-    return data.episodes ?? []
-  },
-
-  async updateProfileFact(id: string, value: string): Promise<ProfileFact> {
-    const res = await fetch(`${API_BASE}/v1/memory/profile/${id}`, {
-      method: 'PATCH',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ value }),
-    })
-    if (!res.ok) throw new Error(`Failed to update profile fact: ${res.status}`)
-    const data = await res.json()
-    return data.fact
-  },
-
-  async deleteProfileFact(id: string): Promise<void> {
-    await fetch(`${API_BASE}/v1/memory/profile/${id}`, { method: 'DELETE' })
-  },
-
-  async getWorkouts(): Promise<WorkoutRecord[]> {
-    const res = await fetch(`${API_BASE}/v1/memory/workouts`)
-    if (!res.ok) throw new Error(`Failed to fetch workouts: ${res.status}`)
-    const data = await res.json()
-    return data.workouts ?? []
-  },
-
-  async getWorkoutStats(): Promise<Record<string, unknown>> {
-    const res = await fetch(`${API_BASE}/v1/memory/workouts/stats`)
-    if (!res.ok) throw new Error(`Failed to fetch workout stats: ${res.status}`)
-    const data = await res.json()
-    return data.stats ?? {}
-  },
-
-  async getTrainingPlans(): Promise<TrainingPlan[]> {
-    const res = await fetch(`${API_BASE}/v1/memory/training-plans`)
-    if (!res.ok) return []
-    const data = await res.json()
-    return data.plans ?? []
-  },
-
-  // --- Sessions ---
-
-  async getSessions(): Promise<Session[]> {
-    const res = await fetch(`${API_BASE}/v1/sessions`)
-    if (!res.ok) return []
-    const data = await res.json()
-    return data.sessions ?? []
-  },
-
-  async deleteSession(id: string): Promise<void> {
-    await fetch(`${API_BASE}/v1/sessions/${id}`, { method: 'DELETE' })
-  },
-
-  async getSessionMessages(sessionId: string): Promise<{ role: string; content: string; createdAt: string }[]> {
-    const res = await fetch(`${API_BASE}/v1/sessions/${sessionId}/messages`)
-    if (!res.ok) return []
-    const data = await res.json()
-    return data.messages ?? []
-  },
-
-  // --- Consolidated initial load ---
-
-  async getInitialData(): Promise<{
-    profile: ProfileFact[]
-    skills: (SkillInfo & { summary: string })[]
-    workoutStats: Record<string, unknown>
-    recentWorkouts: WorkoutRecord[]
-    trainingPlans: TrainingPlan[]
-  }> {
-    const res = await fetch(`${API_BASE}/v1/ui/initial-data`)
-    if (!res.ok) throw new Error(`Failed to fetch initial data: ${res.status}`)
-    return res.json()
-  },
-
-  async health(): Promise<{ status: string }> {
-    const res = await fetch(`${API_BASE}/health`)
-    if (!res.ok) throw new Error(`Health check failed: ${res.status}`)
-    return res.json()
-  },
+  getProfile: async () => (await request<{ facts: ProfileFact[] }>('/v1/memory/profile')).facts,
+  updateProfileFact: (id: string, value: string) =>
+    request(`/v1/memory/profile/${id}`, { method: 'PATCH', json: { value } }),
+  deleteProfileFact: (id: string) => request(`/v1/memory/profile/${id}`, { method: 'DELETE' }),
+  getEpisodes: async () => (await request<{ episodes: Episode[] }>('/v1/memory/episodes')).episodes,
 }
