@@ -1,11 +1,13 @@
-import type { Sql } from '@daemon/db'
-import type { AssembledContext, ContextAssemblyParams, ProfileFact, Episode } from '@daemon/shared'
+import { withSession, type Sql } from '@daemon/db'
+import type { AssembledContext, Episode } from '@daemon/shared'
 import { estimateTokens } from '@daemon/shared'
 import { ProfileMemoryStore } from './profile'
 import { EpisodicMemoryStore } from './episodic'
 import { ConversationStore } from './conversation'
 import { StructuredDataStore } from './structured'
 import { generateEmbedding } from './embeddings'
+
+const TOKEN_BUDGET = { profile: 500, episodic: 1000, conversation: 6000 }
 
 export class MemoryService {
   public profile: ProfileMemoryStore
@@ -20,65 +22,47 @@ export class MemoryService {
     this.structured = new StructuredDataStore(sql)
   }
 
-  /** Assemble the full context window for an agent invocation */
-  async assembleContext(params: ContextAssemblyParams): Promise<AssembledContext> {
-    const { userId, skillId, query, tokenBudget, sessionId } = params
-
-    // Parallel fetches
-    const [profileFacts, relevantEpisodes, recentConvo, structuredCtx, trainingPlans] = await Promise.all([
+  /** The memory for one chat turn, with a token budget for each group. */
+  async assembleContext({ userId, sessionId, query }: {
+    userId: string
+    sessionId: string
+    query: string
+  }): Promise<AssembledContext> {
+    const recentConversation = this.packConversation(
+      await this.conversation.getRecent(userId, sessionId, 40),
+      TOKEN_BUDGET.conversation,
+    )
+    const oldest = recentConversation[0]
+    const [profile, episodes] = await Promise.all([
       this.profile.getAll(userId),
-      this.episodic.search(userId, query, 5),
-      this.conversation.getRecent(userId, sessionId, 10),
-      skillId ? this.structured.query(userId, skillId, 'workout', 5) : Promise.resolve([]),
-      this.structured.query(userId, 'fitness', 'training_plan', 1),
+      this.episodic.search(userId, query, { limit: 5, current: oldest && { sessionId, windowStart: oldest.createdAt } }),
     ])
 
-    const allStructured = [...structuredCtx, ...trainingPlans]
-
-    const packedProfile = this.packToTokenBudget(
-      profileFacts,
-      tokenBudget.profile,
-      (f) => `${f.category}/${f.key}: ${f.value}`,
-    )
-
-    const packedEpisodes = this.packToTokenBudget(
-      relevantEpisodes,
-      tokenBudget.episodic,
-      (e) => e.content,
-    )
-
-    const packedConvo = this.packConversation(recentConvo, tokenBudget.conversation)
-
-    const packedStructured = this.packToTokenBudget(
-      allStructured,
-      tokenBudget.structured,
-      (s) => JSON.stringify(s.data),
-    )
-
     return {
-      profile: packedProfile,
-      episodic: packedEpisodes,
-      structured: packedStructured,
-      recentConversation: packedConvo,
-      systemPromptParts: [],
+      profile: this.packToTokenBudget(profile, TOKEN_BUDGET.profile, (f) => `${f.category}/${f.key}: ${f.value}`),
+      episodic: this.packToTokenBudget(episodes, TOKEN_BUDGET.episodic, (e) => e.content),
+      recentConversation,
     }
   }
 
-  /** Create an episodic memory with embedding (call async after response) */
-  async createEpisodeWithEmbedding(userId: string, content: string, opts?: {
+  /** Create an episodic memory with embedding (call async after response). Stores nothing if the session was deleted. */
+  async createEpisodeWithEmbedding(userId: string, content: string, opts: {
+    sessionId: string
     skillId?: string
     type?: Episode['type']
     importance?: number
   }): Promise<void> {
-    const embedding = await generateEmbedding(content)
-    await this.episodic.create(userId, {
-      skillId: opts?.skillId,
-      type: opts?.type ?? 'conversation',
-      content,
-      importance: opts?.importance ?? 0.5,
-      embedding,
-      memoryType: 'working',
-    })
+    const embedding = await generateEmbedding(content, 'document')
+    await withSession(this.sql, userId, opts.sessionId, (tx) =>
+      new EpisodicMemoryStore(tx).create(userId, {
+        skillId: opts.skillId,
+        type: opts.type ?? 'conversation',
+        content,
+        importance: opts.importance,
+        embedding,
+        metadata: { session_id: opts.sessionId },
+      }),
+    )
   }
 
   // Pack items until the budget is spent. Skips an oversized item rather than
@@ -95,8 +79,9 @@ export class MemoryService {
     return result
   }
 
-  private packConversation(messages: { role: string; content: string }[], budget: number): { role: string; content: string }[] {
-    const result: { role: string; content: string }[] = []
+  /** The newest messages that fit. */
+  private packConversation<T extends { role: string; content: string }>(messages: T[], budget: number): T[] {
+    const result: T[] = []
     let tokens = 0
     for (let i = messages.length - 1; i >= 0; i--) {
       const msg = messages[i]
@@ -105,6 +90,8 @@ export class MemoryService {
       result.unshift(msg)
       tokens += msgTokens
     }
-    return result
+    // The episode of a turn has both of its messages, so do not keep only the reply.
+    const firstUser = result.findIndex((msg) => msg.role === 'user')
+    return firstUser > 0 ? result.slice(firstUser) : result
   }
 }

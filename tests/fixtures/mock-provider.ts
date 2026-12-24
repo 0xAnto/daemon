@@ -1,44 +1,39 @@
-import type { ChatParams, ChatChunk } from '../../packages/shared/src'
+import type { ChatChunk, ChatMessage, ChatParams, LLMProvider } from '../../packages/shared/src'
 
-export class MockLLMProvider {
-  private responses: ChatChunk[][] = []
-  private callIndex = 0
+/** Plays queued model replies, and keeps the input of each call. */
+export class MockLLMProvider implements LLMProvider {
+  readonly calls: { messages: ChatMessage[]; toolChoice?: string; systemPrompt?: string }[] = []
 
-  /** Queue a sequence of chunks to be yielded on the next chat() call */
-  addResponse(chunks: ChatChunk[]): void {
-    this.responses.push(chunks)
-  }
+  constructor(private responses: ChatChunk[][]) {}
 
-  /** Create a simple text response */
-  static textResponse(text: string): ChatChunk[] {
+  static text(text: string): ChatChunk[] {
     return [
       { type: 'text_delta', text },
-      { type: 'message_stop', stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5 } },
+      { type: 'message_stop', outputItems: [{ type: 'message', text }], usage: { inputTokens: 10, outputTokens: 5 } },
     ]
   }
 
-  /** Create a tool call response */
-  static toolCallResponse(id: string, name: string, args: Record<string, unknown>): ChatChunk[] {
+  /** `args` is the raw JSON text, so that a test can send invalid JSON. */
+  static toolCall(id: string, name: string, args: string): ChatChunk[] {
     return [
       { type: 'tool_use_start', id, name },
-      { type: 'tool_use_delta', partialJson: JSON.stringify(args) },
-      { type: 'tool_use_end' },
-      { type: 'message_stop', stopReason: 'tool_use', usage: { inputTokens: 10, outputTokens: 5 } },
+      { type: 'tool_use_delta', id, partialJson: args },
+      { type: 'tool_use_end', id, name, arguments: args },
+      {
+        type: 'message_stop',
+        outputItems: [
+          { type: 'reasoning', id: `rs_${id}`, encrypted_content: `secret-${id}` },
+          { type: 'function_call', call_id: id, name, arguments: args },
+        ],
+        usage: { inputTokens: 10, outputTokens: 5 },
+      },
     ]
   }
 
-  async *chat(_params: ChatParams): AsyncGenerator<ChatChunk> {
-    const response = this.responses[this.callIndex]
-    if (!response) {
-      throw new Error(`MockLLMProvider: no response queued for call index ${this.callIndex}`)
-    }
-    this.callIndex++
-    for (const chunk of response) {
-      yield chunk
-    }
-  }
-
-  get callCount(): number {
-    return this.callIndex
+  async *chat({ messages, toolChoice, systemPrompt }: ChatParams): AsyncGenerator<ChatChunk> {
+    this.calls.push(structuredClone({ messages, toolChoice, systemPrompt }))
+    const response = this.responses[this.calls.length - 1]
+    if (!response) throw new Error(`MockLLMProvider: no reply for call ${this.calls.length}`)
+    yield* response
   }
 }

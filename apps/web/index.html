@@ -1,13 +1,20 @@
 <!doctype html>
-<html lang="en" class="h-full bg-zinc-950">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Daemon — Personal AI</title>
+    <title>Daemon</title>
+    <script>
+      // Set the theme before the first paint. ThemeProvider uses the same key.
+      const theme = localStorage.getItem('theme')
+      const dark = matchMedia('(prefers-color-scheme: dark)').matches
+      document.documentElement.classList.toggle('dark', theme === 'dark' || (theme !== 'light' && dark))
+    </script>
   </head>
-  <body class="h-full">
-    <div id="root" class="h-full"></div>
+  <body>
+    <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

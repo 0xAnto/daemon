@@ -20,7 +20,7 @@ memory.get('/v1/memory/profile', async (c) => {
 memory.get('/v1/memory/episodes', async (c) => {
   try {
     const userId = c.get('userId')
-    const episodes = await memoryService.episodic.getRecent(userId, 10)
+    const episodes = await memoryService.episodic.getRecent(userId, 200)
     return c.json({ episodes })
   } catch (err) {
     console.error('Episodes fetch error:', err)
@@ -31,60 +31,11 @@ memory.get('/v1/memory/episodes', async (c) => {
 memory.get('/v1/memory/workouts', async (c) => {
   try {
     const userId = c.get('userId')
-    const workouts = await memoryService.structured.query(userId, 'fitness', 'workout', 20)
+    const workouts = await memoryService.structured.query(userId, 'fitness', 'workout', 100)
     return c.json({ workouts })
   } catch (err) {
     console.error('Workouts fetch error:', err)
     return c.json({ workouts: [], error: 'Failed to fetch workouts' }, 500)
-  }
-})
-
-memory.get('/v1/memory/workouts/stats', async (c) => {
-  try {
-    const userId = c.get('userId')
-    const sql = getSql()
-
-    const [raw] = await sql`
-      SELECT
-        COUNT(*) as total_workouts,
-        COALESCE(SUM((data->>'duration_min')::numeric), 0) as total_minutes,
-        COALESCE(SUM((data->>'distance_km')::numeric), 0) as total_distance_km,
-        COALESCE(AVG((data->>'duration_min')::numeric), 0) as avg_duration,
-        COUNT(CASE WHEN created_at > now() - interval '7 days' THEN 1 END) as workouts_this_week,
-        COUNT(CASE WHEN created_at > now() - interval '30 days' THEN 1 END) as workouts_this_month
-      FROM skill_data
-      WHERE user_id = ${userId}
-        AND skill_id = 'fitness'
-        AND entity_type = 'workout'
-    `
-
-    return c.json({
-      stats: {
-        totalWorkouts: Number(raw.total_workouts ?? 0),
-        totalMinutes: Number(raw.total_minutes ?? 0),
-        totalDistance: Math.round(Number(raw.total_distance_km ?? 0) * 10) / 10,
-        avgDuration: Math.round(Number(raw.avg_duration ?? 0)),
-        weeklyCount: Number(raw.workouts_this_week ?? 0),
-        monthlyCount: Number(raw.workouts_this_month ?? 0),
-      },
-    })
-  } catch (err) {
-    console.error('Workout stats error:', err)
-    return c.json({
-      stats: { totalWorkouts: 0, totalMinutes: 0, totalDistance: 0, avgDuration: 0, weeklyCount: 0, monthlyCount: 0 },
-      error: 'Failed to fetch workout stats',
-    }, 500)
-  }
-})
-
-memory.get('/v1/memory/training-plans', async (c) => {
-  try {
-    const userId = c.get('userId')
-    const plans = await memoryService.structured.query(userId, 'fitness', 'training_plan', 5)
-    return c.json({ plans })
-  } catch (err) {
-    console.error('Training plans fetch error:', err)
-    return c.json({ plans: [], error: 'Failed to fetch training plans' }, 500)
   }
 })
 

@@ -1,13 +1,15 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { logger } from 'hono/logger'
+import { failStaleRuns } from '@daemon/agent-runtime'
 import { authMiddleware, type AuthEnv } from './middleware/auth'
-import { health } from './routes/health'
+import { approvals } from './routes/approvals'
 import { chat } from './routes/chat'
+import { fitness } from './routes/fitness'
+import { health } from './routes/health'
 import { memory } from './routes/memory'
+import { runs } from './routes/runs'
 import { sessions } from './routes/sessions'
-import { skills } from './routes/skills'
-import { ui } from './routes/ui'
 
 const app = new Hono<AuthEnv>()
 const frontendOrigin = process.env.FRONTEND_ORIGIN ?? `http://localhost:${process.env.FRONTEND_PORT ?? 4173}`
@@ -24,11 +26,12 @@ app.use('*', logger())
 app.use('/v1/*', authMiddleware)
 
 app.route('/', health)
+app.route('/', approvals)
 app.route('/', chat)
+app.route('/', fitness)
 app.route('/', memory)
+app.route('/', runs)
 app.route('/', sessions)
-app.route('/', skills)
-app.route('/', ui)
 
 app.onError((err, c) => {
   console.error('Unhandled error:', err)
@@ -38,10 +41,14 @@ app.onError((err, c) => {
 app.get('/', (c) => c.json({ name: 'Daemon API', version: '0.1.0' }))
 
 const port = Number(process.env.PORT ?? 3000)
-console.log(`Daemon API starting on port ${port}...`)
+
+if (import.meta.main) {
+  await failStaleRuns().catch((err) => console.error('Failed to close the stale runs:', err))
+  console.log(`Daemon API starting on port ${port}...`)
+}
 
 export default {
   port,
   fetch: app.fetch,
-  idleTimeout: 120, // seconds — prevent Bun from killing long SSE streams
+  idleTimeout: 120, // seconds; the chat route writes more often than this
 }

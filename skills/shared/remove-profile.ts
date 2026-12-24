@@ -23,7 +23,6 @@ export const removeProfile: ToolDefinition = {
     required: ['category', 'key'],
   },
   skillId: '_shared',
-  riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as { category: string; key: string }
     const sql = getSql()

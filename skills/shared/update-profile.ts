@@ -26,7 +26,6 @@ export const updateProfile: ToolDefinition = {
     required: ['category', 'key', 'value'],
   },
   skillId: '_shared',
-  riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
     const input = params as { category: string; key: string; value: string }
     const sql = getSql()

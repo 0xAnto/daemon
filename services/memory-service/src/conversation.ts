@@ -1,26 +1,28 @@
-import type { Sql } from '@daemon/db'
-import { estimateTokens } from '@daemon/shared'
+import { withSession, type Sql } from '@daemon/db'
+import { estimateTokens, type MessageMetadata } from '@daemon/shared'
+
+type Role = 'user' | 'assistant'
 
 export class ConversationStore {
   constructor(private sql: Sql) {}
 
-  async getRecent(userId: string, sessionId: string, limit = 20): Promise<{ role: string; content: string }[]> {
+  async getRecent(userId: string, sessionId: string, limit = 20): Promise<{ role: Role; content: string; createdAt: Date }[]> {
     const rows = await this.sql`
-      SELECT role, content
+      SELECT role, content, created_at
       FROM messages
       WHERE user_id = ${userId} AND session_id = ${sessionId}
       ORDER BY created_at DESC
       LIMIT ${limit}
     `
 
-    return rows.reverse().map((r: any) => ({ role: r.role, content: r.content }))
+    return rows.reverse().map((r) => ({ role: r.role, content: r.content, createdAt: r.created_at }))
   }
 
-  async append(userId: string, sessionId: string, role: string, content: string, skillId?: string): Promise<void> {
-    const tokenCount = estimateTokens(content)
-    await this.sql`
-      INSERT INTO messages (user_id, session_id, role, content, skill_id, token_count)
-      VALUES (${userId}, ${sessionId}, ${role}, ${content}, ${skillId ?? null}, ${tokenCount})
-    `
+  /** Stores nothing if the session was deleted. */
+  async append(userId: string, sessionId: string, role: Role, content: string, metadata: MessageMetadata = {}): Promise<void> {
+    await withSession(this.sql, userId, sessionId, (tx) => tx`
+      INSERT INTO messages (user_id, session_id, role, content, token_count, metadata)
+      VALUES (${userId}, ${sessionId}, ${role}, ${content}, ${estimateTokens(content)}, ${tx.json(metadata as Record<string, any>)})
+    `)
   }
 }

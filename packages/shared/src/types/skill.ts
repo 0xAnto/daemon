@@ -3,13 +3,18 @@ export interface ToolDefinition {
   description: string
   parameters: Record<string, unknown> // JSON Schema
   skillId: string
-  riskLevel: 'safe' | 'moderate' | 'dangerous'
+  /**
+   * Returns a one-sentence summary when this call needs the user's approval, or null when it can run.
+   * The runtime stores the call and runs it only after the user approves it.
+   */
+  requiresApproval?: (params: unknown, ctx: ToolContext) => Promise<string | null>
   execute: (params: unknown, ctx: ToolContext) => Promise<unknown>
 }
 
 export interface ToolContext {
   userId: string
-  db: unknown // scoped DB client
+  /** IANA time zone of the user, for example "Europe/Berlin". */
+  timezone: string
 }
 
 export interface ToolResult {
@@ -30,7 +35,6 @@ export interface SkillManifest {
     role: string
     tone: string
     instructions: string
-    modelTier: 'fast' | 'standard' | 'powerful'
   }
 
   tools: ToolDefinition[]
@@ -41,4 +45,7 @@ export interface SkillManifest {
   }
 
   permissions: string[]
+
+  /** Live skill data for the system prompt, as Markdown. The runtime adds it on every turn. */
+  buildContext?: (ctx: ToolContext) => Promise<string>
 }

@@ -1,15 +1,37 @@
-import OpenAI from 'openai'
 import type { Sql } from '@daemon/db'
 import { EpisodicMemoryStore } from './episodic'
 import { ProfileMemoryStore } from './profile'
 import { generateEmbedding } from './embeddings'
-import type { Episode } from '@daemon/shared'
-
-const COMPACTION_MODEL = 'gpt-4.1-mini'
+import { generateJson, getModelConfig, type Episode } from '@daemon/shared'
 
 interface CompactionResult {
   summary: string
   profileFacts: { category: string; key: string; value: string }[]
+}
+
+const COMPACTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    summary: { type: 'string' },
+    profileFacts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          category: {
+            type: 'string',
+            enum: ['preferences', 'health', 'fitness', 'work', 'relationships', 'goals', 'habits', 'personal_info'],
+          },
+          key: { type: 'string' },
+          value: { type: 'string' },
+        },
+        required: ['category', 'key', 'value'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['summary', 'profileFacts'],
+  additionalProperties: false,
 }
 
 export class MemoryCompactionService {
@@ -57,7 +79,7 @@ export class MemoryCompactionService {
         const result = await this.summarizeDay(date, episodes)
 
         // Create compacted episodic memory with fresh embedding
-        const embedding = await generateEmbedding(result.summary)
+        const embedding = await generateEmbedding(result.summary, 'document')
         await this.episodic.create(userId, {
           type: 'reflection',
           content: result.summary,
@@ -93,51 +115,21 @@ export class MemoryCompactionService {
   }
 
   private async summarizeDay(date: string, episodes: Episode[]): Promise<CompactionResult> {
-    if (!process.env.OPENAI_API_KEY) {
+    if (!process.env.OPENROUTER_API_KEY) {
       // Fallback: simple concatenation when no API key
       const summary = `Summary for ${date}: ${episodes.map(e => e.content).join('; ').slice(0, 500)}`
       return { summary, profileFacts: [] }
     }
 
-    const client = new OpenAI()
     const episodeTexts = episodes.map(e => `[${e.type}] ${e.content}`).join('\n\n')
-
-    const response = await client.responses.create({
-      model: COMPACTION_MODEL,
-      input: [
-        {
-          role: 'developer',
-          content: `You are a memory compaction system. Given a day's worth of memory episodes from a personal AI assistant, produce:
-1. A concise 2-4 sentence summary capturing the key events and interactions
-2. Any stable profile facts you can extract (category/key/value triples)
-
-Respond in JSON format:
-{
-  "summary": "...",
-  "profileFacts": [{"category": "...", "key": "...", "value": "..."}]
-}
-
-Categories for profile facts: preferences, health, fitness, work, relationships, goals, habits, personal_info`,
-        },
-        {
-          role: 'user',
-          content: `Date: ${date}\n\nEpisodes:\n${episodeTexts}`,
-        },
-      ],
+    return generateJson<CompactionResult>({
+      name: 'day_summary',
+      schema: COMPACTION_SCHEMA,
+      instructions: `You compact the memory of a fitness coach app. From the memory episodes of one day, produce:
+1. A summary of 2 to 4 sentences with the key events.
+2. The stable facts about the user. Return an empty list if there are none.`,
+      input: `Date: ${date}\n\nEpisodes:\n${episodeTexts}`,
+      effort: getModelConfig().effort,
     })
-
-    try {
-      const text = response.output_text
-      const parsed = JSON.parse(text) as CompactionResult
-      return {
-        summary: parsed.summary || `Events on ${date}`,
-        profileFacts: Array.isArray(parsed.profileFacts) ? parsed.profileFacts : [],
-      }
-    } catch {
-      return {
-        summary: `Events on ${date}: ${episodes.map(e => e.content).join('; ').slice(0, 500)}`,
-        profileFacts: [],
-      }
-    }
   }
 }

@@ -1,3 +1,3 @@
 export { MemoryService } from './service'
 export { MemoryCompactionService } from './compaction'
-export { generateEmbedding } from './embeddings'
+export { EMBEDDING_MODEL, embedBatch, generateEmbedding } from './embeddings'

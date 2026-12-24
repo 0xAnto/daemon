@@ -1,10 +1,15 @@
 import type { ToolDefinition } from '@daemon/shared'
-import { getSql } from '@daemon/db'
-import { WORKOUT_TYPES } from './log-workout'
+import { workoutLine } from '../context'
+import { activePlan, loadPlans, loadWorkouts } from '../data'
+import { addDays, dateIn } from '../domain/dates'
+import { planStatus } from '../domain/plan'
+import { liftHistories } from '../domain/strength'
+import { WORKOUT_TYPES } from '../domain/workout'
 
 export const getProgress: ToolDefinition = {
   name: 'get_progress',
-  description: 'Get the user\'s recent workout history and progress stats. Call this when the user asks about their fitness progress, history, or stats.',
+  description:
+    'Get the user\'s workout history, totals, per-lift history and best sets, and planned versus completed sessions. Call this when the user asks about their fitness progress, history, or stats.',
   parameters: {
     type: 'object',
     properties: {
@@ -25,47 +30,46 @@ export const getProgress: ToolDefinition = {
     required: [],
   },
   skillId: 'fitness',
-  riskLevel: 'safe',
   execute: async (params: unknown, ctx) => {
-    const input = (params ?? {}) as Record<string, unknown>
-    const sql = getSql()
+    const input = (params ?? {}) as { days?: number; workout_type?: string }
+    const days = input.days ?? 30
+    const type = input.workout_type ?? 'all'
 
-    const days = typeof input.days === 'number' ? input.days : 30
-    const type = typeof input.workout_type === 'string' ? input.workout_type : 'all'
+    const [all, plans] = await Promise.all([loadWorkouts(ctx.userId, ctx.timezone), loadPlans(ctx.userId)])
+    const today = dateIn(ctx.timezone)
+    const since = addDays(today, 1 - Math.floor(days))
+    const ofType = all.filter((w) => type === 'all' || w.type === type)
+    const inWindow = ofType.filter((w) => w.date >= since)
 
-    // ponytail: caps at 200 rows in the window — ample for one person's history.
-    const workouts = await sql`
-      SELECT id, data, created_at
-      FROM skill_data
-      WHERE user_id = ${ctx.userId}
-        AND skill_id = 'fitness'
-        AND entity_type = 'workout'
-        AND created_at >= now() - (${days} || ' days')::interval
-        AND (${type} = 'all' OR data->>'type' = ${type})
-      ORDER BY created_at DESC
-      LIMIT 200
-    `
+    const totalMinutes = inWindow.reduce((sum, w) => sum + (Number(w.duration_min) || 0), 0)
+    const totalDistance = inWindow.reduce((sum, w) => sum + (Number(w.distance_km) || 0), 0)
+    const timed = inWindow.filter((w) => w.duration_min).length
 
-    type WorkoutItem = Record<string, unknown> & { id: string; createdAt: Date }
-    const items: WorkoutItem[] = workouts.map((w) => ({
-      id: w.id as string,
-      ...(w.data as Record<string, unknown>),
-      createdAt: w.created_at as Date,
-    }))
+    const lifts = liftHistories(ofType)
+      .map((lift) => ({ ...lift, history: lift.history.filter((h) => h.date >= since).slice(-6) }))
+      .filter((lift) => lift.history.length > 0)
+      .slice(0, 8)
 
-    const totalWorkouts = items.length
-    const totalMinutes = items.reduce((sum, w) => sum + (Number(w.duration_min) || 0), 0)
-    const totalDistance = items.reduce((sum, w) => sum + (Number(w.distance_km) || 0), 0)
+    const row = activePlan(plans)
+    const plan = row ? planStatus(row, all, today, ctx.timezone) : null
 
     return {
       period_days: days,
       workout_type: type,
-      workouts: items.slice(0, 10),
+      workouts: inWindow.slice(0, 10).map(workoutLine),
       stats: {
-        total_workouts: totalWorkouts,
+        total_workouts: inWindow.length,
         total_minutes: totalMinutes,
         total_distance_km: Math.round(totalDistance * 10) / 10,
-        avg_duration_min: totalWorkouts > 0 ? Math.round(totalMinutes / totalWorkouts) : 0,
+        avg_duration_min: timed > 0 ? Math.round(totalMinutes / timed) : 0,
+      },
+      lifts,
+      plan: plan && {
+        name: plan.name,
+        current_week: plan.currentWeek,
+        weeks: plan.weeks,
+        sessions_done_since_start: plan.completed,
+        sessions_due_since_start: plan.planned,
       },
     }
   },
