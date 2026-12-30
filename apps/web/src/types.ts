@@ -76,10 +76,23 @@ export interface ExerciseSets {
   sets: { reps: number; weight_kg?: number }[]
 }
 
+/** One kilometer of a workout. The last one can be shorter. */
+export interface Split {
+  km: number
+  sec: number
+  hr?: number
+}
+
 export interface WorkoutRecord {
   id: string
   data: {
     type: string
+    title?: string
+    started_at?: string
+    avg_hr?: number
+    max_hr?: number
+    elevation_m?: number
+    splits?: Split[]
     duration_min?: number
     distance_km?: number
     pace_per_km?: string
@@ -107,7 +120,17 @@ export interface PlanSession {
   intensity?: string
   status: SessionStatus
   /** The result of a done session. */
-  workout?: { id: string; durationMin?: number; distanceKm?: number; pacePerKm?: string; exercises: string[] }
+  workout?: {
+    id: string
+    durationMin?: number
+    distanceKm?: number
+    pacePerKm?: string
+    exercises: string[]
+    avgHr?: number
+    maxHr?: number
+    elevationM?: number
+    splits?: Split[]
+  }
 }
 
 export interface WeekLoad {
@@ -144,7 +167,7 @@ export interface PlanInsight {
   sessionIds: string[]
   title: string
   detail: string
-  source?: { name: string; url: string }
+  source?: SourceRef
   action?:
     | { type: 'move'; sessionId: string; toDay: Day; label: string }
     | { type: 'ask'; prompt: string; label: string }
@@ -173,3 +196,103 @@ export interface LiftHistory {
   best: { e1rmKg?: number; weightKg?: number; reps: number; date: string }
   history: { date: string; e1rmKg?: number; topWeightKg?: number; topReps: number; volumeKg: number }[]
 }
+
+export interface ImportActivity {
+  key: string
+  fileName: string
+  type: string
+  title?: string
+  startedAt: string
+  /** The local day. */
+  date: string
+  durationMin: number
+  distanceKm?: number
+  pacePerKm?: string
+  avgHr?: number
+  maxHr?: number
+  elevationM?: number
+  splits?: Split[]
+  match: { status: 'new' | 'imported' | 'similar'; workoutId?: string; label?: string }
+  /** The session that this activity completes. */
+  planSession?: { id: string; day: string; title: string }
+}
+
+export type ImportAction = 'add' | 'update'
+
+export interface ImportPreview {
+  activities: ImportActivity[]
+  errors: { fileName: string; error: string }[]
+}
+
+export interface ImportResult {
+  importId: string
+  added: number
+  updated: number
+  skipped: number
+  sessionsDone: number
+}
+
+export type Feel = 'easy' | 'right' | 'hard' | 'pain'
+
+export interface SessionValues {
+  type: string
+  description: string
+  distanceKm?: number
+  durationMin?: number
+  intensity?: string
+}
+
+export interface SessionChange {
+  sessionId: string
+  day: string
+  date: string
+  before: SessionValues
+  after: SessionValues
+  reason: string
+  source?: SourceRef
+}
+
+export interface SourceRef {
+  name: string
+  url: string
+}
+
+export interface WeekFacts {
+  sessionsDone: number
+  sessionsPlanned: number
+  plannedKm: number
+  doneKm: number
+  plannedMin: number
+  doneMin: number
+  avgHr?: number
+}
+
+export interface WeekReview {
+  planId: string
+  week: number
+  startDate: string
+  status: 'open' | 'applied' | 'kept' | 'expired'
+  feel?: Feel
+  facts: WeekFacts
+  previous?: WeekFacts
+  sessions: {
+    id: string
+    day: string
+    date: string
+    status: SessionStatus
+    planned: SessionValues
+    actual?: { durationMin?: number; distanceKm?: number; pacePerKm?: string; avgHr?: number }
+  }[]
+  headline: string
+  notes: { tone: PlanInsight['tone']; text: string; source?: SourceRef }[]
+  nextWeek?: { week: number; startDate: string; focus: string; plannedKm: number; newKm: number }
+  /** Empty if the plan stays as it is. */
+  changes: SessionChange[]
+  version: string
+  canUndo: boolean
+}
+
+export type ApprovalPlan = { current: PlanView | null; proposed: PlanView } & (
+  | { kind: 'replace' }
+  | { kind: 'adjust'; week: number; reason: string; changes: SessionChange[] }
+)
