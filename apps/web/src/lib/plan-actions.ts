@@ -24,17 +24,18 @@ function subscribe(listener: () => void) {
   return () => void listeners.delete(listener)
 }
 
-/** The last change that the coach made. It goes away after some seconds. */
+/** The last change that did not come from the board. It goes away after some seconds. */
 export const usePlanChange = () => useSyncExternalStore(subscribe, () => change)
 
-/** Gets the plan after an action of the coach, and shows what is different. */
-export async function syncPlanFromCoach() {
+/** Gets the plan after a change on the server, and shows what is different. */
+export async function syncPlan(lead?: string) {
   const before = getData<PlanView | null>(KEY)
   if (before === undefined) return refresh(KEY)
   try {
     const after = await api.getPlan()
     setData(KEY, after)
-    showChange(planChange(before, after))
+    const change = planChange(before, after)
+    showChange(change && { ...change, lead })
   } catch {
     refresh(KEY)
   }

@@ -4,7 +4,7 @@ import type { Day, PlanSession, PlanView, PlanWeek, WeekLoad } from '@/types'
 export const DAYS: Day[] = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 /** The date of each day in the week, Monday first. */
-export const weekDates = ({ startDate }: PlanWeek): string[] =>
+export const weekDates = ({ startDate }: Pick<PlanWeek, 'startDate'>): string[] =>
   DAYS.map((_, i) => dayKey(addDays(parseDate(startDate), i)))
 
 export const trainingSessions = (week: PlanWeek): PlanSession[] => week.sessions.filter((s) => s.status !== 'rest')
@@ -16,7 +16,7 @@ export function openWeek(plan: PlanView): PlanWeek | undefined {
   return plan.schedule.find((w) => w.week >= plan.currentWeek) ?? plan.schedule.at(-1)
 }
 
-export const weekRange = (week: PlanWeek): string => {
+export const weekRange = (week: Pick<PlanWeek, 'startDate'>): string => {
   const dates = weekDates(week)
   return `${formatDay(dates[0])} to ${formatDay(dates[6])}`
 }
@@ -28,7 +28,7 @@ export function weekLabel({ currentWeek, weeks }: PlanView): string {
 }
 
 /** The first clause of the description, for a small card. */
-export function sessionTitle({ type, description }: PlanSession): string {
+export function sessionTitle({ type, description }: Pick<PlanSession, 'type' | 'description'>): string {
   // For strength, the title is the list of exercises without sets and loads.
   const isStrength = type === 'strength'
   const text = isStrength ? description.replace(/\s*(@\s*)?\d[\d.]*\s*([x×]\s*(\d+|max)|kg)\b/gi, '') : description
@@ -95,6 +95,8 @@ export function sessionsWithoutDistance(plan: PlanView): number {
 
 export interface PlanChange {
   text: string
+  /** Who made the change. The default is the coach. */
+  lead?: string
   /** Null if the plan is gone. */
   week: number | null
   sessionIds: string[]
