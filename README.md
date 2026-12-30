@@ -77,9 +77,13 @@ Limits of these numbers:
 
 **Agent loop.** [`runtime.ts`](services/agent-runtime/src/runtime.ts) streams the model reply and runs the tool calls, for a maximum of 5 tool rounds. After the last round, the model must answer in text. Arguments are checked against the JSON Schema of the tool, and each tool has a 10 s limit. A tool error goes back to the model as a result. If the client disconnects, the turn stops. If a turn stops after an action, the runtime stores what was done. The next turn of the same chat waits for that, so that the model knows what is done. `log_workout` also refuses a workout that is already in the log of that day, unless the user says that they did it two times.
 
-**Approvals.** A tool can ask for approval. Today, `save_training_plan` (when a plan is active) and `delete_training_plan` do. The call is stored and does not run ([`approvals.ts`](services/agent-runtime/src/approvals.ts)). On approve, the server makes the summary again. If it does not match the card, nothing runs. Approvals run one after the other.
+**Approvals.** A tool can ask for approval. Today, `save_training_plan` (when a plan is active), `adjust_week`, and `delete_training_plan` do. The call is stored and does not run ([`approvals.ts`](services/agent-runtime/src/approvals.ts)). On approve, the server makes the summary again. If it does not match the card, nothing runs. Approvals run one after the other.
 
 **Schedule.** The plan page and the coach use the same rules ([`plan-view.ts`](skills/fitness/src/domain/plan-view.ts), [`insights.ts`](skills/fitness/src/domain/insights.ts)). They find the days that a session can move to, the best day, and problems such as a missed session or two hard days in a row. No model call is necessary. The user can drag a session, or ask the coach, which calls `move_session`. A new plan shows a preview against the current plan before the user approves it.
+
+**Import.** The user can add FIT, GPX, and TCX files from a watch or an app, also with gzip ([`import/`](skills/fitness/src/import)). The server reads the files and shows a preview. It finds activities that are already in the log, and saves only what the user confirms. An update of a logged workout fills only the empty fields. The totals of the file come first; the points give the splits, and a total that the file does not have. GPS positions are used only for this calculation: they are not stored, not returned, and not sent to the model. FIT files need Garmin's [`@garmin/fitsdk`](https://www.npmjs.com/package/@garmin/fitsdk), which has its own license.
+
+**Weekly review.** At the end of a plan week, fixed rules compare the planned with the real training and suggest changes for the next week ([`review.ts`](skills/fitness/src/domain/review.ts)). No model call is necessary. The rules never add distance or intensity, and "keep the plan" is a usual result. The user says how the week felt, applies all or some changes, and can undo them. The coach explains the review with `get_week_review`. It can propose other changes with `adjust_week`, which waits for approval and shows a preview.
 
 **Run traces.** Each turn makes one `agent_runs` row with its context, model calls, tool calls, tokens, cost, and latency ([`runs.ts`](services/agent-runtime/src/runs.ts)). The Runs page shows them. The totals do not include embedding and reranker calls.
 
@@ -145,7 +149,7 @@ services/gateway/           Hono API and routes
 services/agent-runtime/     Agent loop, model client, tools, approvals, traces, citations
 services/knowledge-service/ Chunking, ingest, search, reranker, search_knowledge
 services/memory-service/    Profile, episodic, and conversation memory
-skills/fitness/             Fitness tools, prompt, plan and strength logic
+skills/fitness/             Fitness tools, prompt, plan and strength logic, file import
 skills/shared/              update_profile, remove_profile
 packages/db/                Database client, migration, seed
 packages/shared/            Shared types and utilities

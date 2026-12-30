@@ -36,7 +36,8 @@ bun run eval:retrieval     # paid; rewrites evals/results
 - `search_knowledge`: the mode is `DEFAULT_MODE` in `services/knowledge-service/src/tool.ts`. Change it only with evaluation data. A tool must finish in 10 s.
 - Schema: all in `packages/db/src/migrate.ts`. Each statement must be safe to run again.
 - A row that belongs to a chat: insert it in `withSession` (`packages/db`), so that a deleted chat stays empty.
-- A plan session has the id `week-index`, from its position in the stored `sessions` array. Do not reorder or remove stored sessions; a move changes only `day`.
+- A plan session has the id `week-index`, from its position in the stored `sessions` array. Do not reorder or remove stored sessions; a move changes only `day`, and a skipped session becomes type `rest`. Write new session values with `applyChanges` (`domain/plan-change.ts`), on a row from `lockActivePlan`.
+- Import: GPS positions stay in `skills/fitness/src/import/`. Do not store, return, or log them.
 - Tests: `TEST_DATABASE_URL` (default `.../daemon_test`); the name must contain "test". Create it with `docker compose exec postgres createdb -U daemon daemon_test`. Use `testDb()` and `createTestUser()` from `tests/fixtures/db.ts`. No paid calls.
 
 ## Gotchas
