@@ -1,5 +1,4 @@
 import { dateIn } from '../domain/dates'
-import { sessionType } from '../domain/plan'
 import { WORKOUT_TYPES, formatPace, type Split } from '../domain/workout'
 import { ImportError, type RawActivity } from './raw'
 import { kmSplits, readTrace } from './trace'
@@ -30,9 +29,24 @@ const STRAVA_TYPES: Record<string, string> = { 1: 'cycling', 4: 'walk', 9: 'run'
 
 const round = (value: number, digits = 0) => Math.round(value * 10 ** digits) / 10 ** digits
 
-/** Maps the sport of a file, or a title, to a workout type. */
-export function sportType(text: string): string {
-  return STRAVA_TYPES[text] ?? sessionType(text.replace(/\b(rest|off)\b|motor\w*/gi, ''))
+/** Full words only: "Crunches" is not a run, and "motorcycling" is not cycling. */
+const SPORT_WORDS: [RegExp, string][] = [
+  [/\b(runs?|running|jog|jogging)\b/i, 'run'],
+  [/\b(walks?|walking|hikes?|hiking)\b/i, 'walk'],
+  [/\b(rides?|e?bikes?|e?biking|cycling|bicycling|spin|spinning)\b/i, 'cycling'],
+  [/\b(swims?|swimming)\b/i, 'swim'],
+  [/\b(strength|weights?|weightlifting|gym)\b/i, 'strength'],
+  [/\b(yoga|mobility|stretching)\b/i, 'yoga'],
+  [/\bhiit\b/i, 'hiit'],
+]
+/** These say nothing about the sport. */
+const GENERIC = /^\s*((generic|other|unknown|uncategorized|default)\s*)*$/i
+
+/** Maps a sport such as "trail_running" or "WeightTraining" to a workout type. The title counts only if the file states no sport. */
+export function sportType(sport: string, title = ''): string {
+  const text = GENERIC.test(sport) ? title : sport
+  const words = text.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ')
+  return STRAVA_TYPES[sport] ?? SPORT_WORDS.find(([pattern]) => pattern.test(words))?.[1] ?? 'other'
 }
 
 function cleanTitle(title: unknown): string | undefined {
@@ -44,7 +58,7 @@ const heartRate = (value: number | undefined) => (value && value >= 25 && value 
 
 /** The totals of the file come first. The points give only what the file does not state. */
 export function toActivity(raw: RawActivity, timezone: string): Activity {
-  const type = [raw.sport, raw.title ?? ''].map(sportType).find((t) => t !== 'other') ?? 'other'
+  const type = sportType(raw.sport, raw.title)
   // The splits use the same time as the total.
   const withStops = Boolean(raw.sec && !raw.movingSec)
   const trace = readTrace(raw.segments, type === 'run' || type === 'walk' ? 12 : 40, withStops)

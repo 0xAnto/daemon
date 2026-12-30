@@ -46,6 +46,17 @@ export interface Workout {
   import_id?: string
 }
 
+type Effort = Pick<Workout, 'distance_km' | 'duration_min'>
+
+/** True if the distance or the time agrees within 15%, because the user gives approximate values. Undefined if there is nothing to compare. */
+export function isSameEffort(measured: Effort, told: Effort): boolean | undefined {
+  const pairs = [
+    [measured.distance_km, told.distance_km],
+    [measured.duration_min, told.duration_min],
+  ].filter((pair): pair is [number, number] => Boolean(pair[0] && pair[1]))
+  return pairs.length ? pairs.some(([a, b]) => Math.abs(a - b) <= 0.15 * b) : undefined
+}
+
 /** Minutes and seconds for each km, for example "6:00". */
 export function formatPace(durationMin: number, distanceKm: number): string {
   const seconds = Math.round((durationMin * 60) / distanceKm)

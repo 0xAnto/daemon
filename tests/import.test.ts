@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { gzipSync } from 'node:zlib'
+import { deflateRawSync, gzipSync } from 'node:zlib'
 import { Encoder, Profile } from '../skills/fitness/node_modules/@garmin/fitsdk'
 import { Hono } from 'hono'
+import { fitness } from '../services/gateway/src/routes/fitness'
 import { imports } from '../services/gateway/src/routes/import'
 import type { AuthEnv } from '../services/gateway/src/middleware/auth'
 import { loadPlanView, planSessionKey, type ImportActivity } from '../skills/fitness/src'
 import { getProgress } from '../skills/fitness/src/tools/get-progress'
+import { logWorkout } from '../skills/fitness/src/tools/log-workout'
 import { addDays, dateIn, mondayOf } from '../skills/fitness/src/domain/dates'
 import { createTestUser, testDb } from './fixtures/db'
 
@@ -58,6 +60,32 @@ const run = { sport: 'running', subSport: 'trail', totalElapsedTime: 700, totalT
 
 type Files = Record<string, string | Uint8Array>
 
+/** A ZIP archive. `size` is the size that its headers state for each file. */
+function zip(files: Files, size?: number): Buffer {
+  const [locals, entries]: Buffer[][] = [[], []]
+  let offset = 0
+  for (const [path, data] of Object.entries(files)) {
+    const [name, content] = [Buffer.from(path), deflateRawSync(data)]
+    // From the version to the length of the extra field: the same in the two headers.
+    const common = Buffer.alloc(26)
+    common.writeUInt16LE(20, 0)
+    common.writeUInt16LE(8, 4)
+    common.writeUInt32LE(content.length, 14)
+    common.writeUInt32LE(size ?? data.length, 18)
+    common.writeUInt16LE(name.length, 22)
+    const end = Buffer.alloc(14)
+    end.writeUInt32LE(offset, 10)
+    locals.push(Buffer.from('PK\x03\x04'), common, name, content)
+    entries.push(Buffer.from('PK\x01\x02\x14\x00'), common, end, name)
+    offset += 30 + name.length + content.length
+  }
+  const end = Buffer.alloc(22)
+  end.write('PK\x05\x06')
+  end.writeUInt16LE(Object.keys(files).length, 10)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, ...entries, end])
+}
+
 async function client() {
   const userId = await createTestUser()
   const app = new Hono<AuthEnv>()
@@ -65,7 +93,7 @@ async function client() {
     c.set('userId', userId)
     await next()
   })
-  app.route('/', imports)
+  app.route('/', imports).route('/', fitness)
   const json = async (res: Response) => ({ status: res.status, body: (await res.json()) as any })
   const preview = async (files: Files, timezone = ZONE) => {
     const form = new FormData()
@@ -90,7 +118,10 @@ async function client() {
     return id as string
   }
   const stored = () => sql`SELECT id, data, created_at FROM skill_data WHERE user_id = ${userId} AND entity_type = 'workout' ORDER BY created_at`
-  return { userId, sql, preview, confirm, undo, log, stored }
+  const chat = async (args: object) => (await logWorkout.execute(args, { userId, timezone: 'UTC' })) as any
+  const complete = async (body: object) =>
+    json(await app.request('/v1/fitness/plan/complete', { method: 'POST', body: JSON.stringify({ timezone: 'UTC', ...body }) }))
+  return { userId, chat, complete, sql, preview, confirm, undo, log, stored }
 }
 
 const as = (action: 'add' | 'update', activities: ImportActivity[]) => activities.map((a) => ({ ...a, action }))
@@ -201,7 +232,8 @@ describe('files', () => {
       'cut.gpx': gpx(steady(600, 3)).slice(0, 5000),
       'cut.fit': fit([run], steady(600, 3)).slice(0, 2000),
       'cut.gpx.gz': gzipSync(gpx(steady(600, 3))).subarray(0, 500),
-      'export.zip': 'PK\u0003\u0004',
+      'cut.zip': zip({ 'a.gpx': gpx(steady(600, 3)) }).subarray(0, 500),
+      'photos.zip': zip({ 'media/a.jpg': 'x', '__MACOSX/._a.fit': 'x' }),
       'settings.fit': fit([], [], 'settings'),
       'short.gpx': gpx(steady(40, 3)),
       'route.gpx': gpx(steady(600, 3)).replace(/<time>.*?<\/time>/g, ''),
@@ -218,7 +250,8 @@ describe('files', () => {
       'cut.gpx': expect.stringContaining('not complete'),
       'cut.fit': expect.stringContaining('not complete'),
       'cut.gpx.gz': expect.stringContaining('not complete'),
-      'export.zip': expect.stringContaining('ZIP'),
+      'cut.zip': expect.stringContaining('ZIP file is damaged'),
+      'photos.zip': expect.stringContaining('no FIT, GPX, or TCX'),
       'settings.fit': expect.stringContaining('not an activity'),
       'short.gpx': expect.stringContaining('shorter than 1 minute'),
       'route.gpx': expect.stringContaining('no time'),
@@ -227,6 +260,64 @@ describe('files', () => {
       'large.gpx': expect.stringContaining('25 MB'),
     })
   })
+
+  test('a ZIP file gives its activity files without their folders, and a bad one has its own error', async () => {
+    const { preview } = await client()
+    const archive = zip({
+      'activities/123_ACTIVITY.fit': fit([run]),
+      'activities/ride.tcx.gz': gzipSync(tcx),
+      '../../evil.gpx': 'x',
+      'inner.gpx': zip({ 'a.gpx': 'x' }),
+      'profile.csv': 'x',
+    })
+    const { body } = await preview({ 'export.bin': archive })
+    expect(body.activities.map((a: ImportActivity) => [a.fileName, a.type]).sort()).toEqual([['123_ACTIVITY.fit', 'run'], ['ride.tcx.gz', 'cycling']])
+    expect(body.errors).toEqual([
+      { fileName: 'evil.gpx', error: expect.stringContaining('not a FIT') },
+      { fileName: 'inner.gpx', error: expect.stringContaining('ZIP') },
+    ])
+  })
+
+  test('a ZIP bomb with false sizes stops at the limits', async () => {
+    const { preview } = await client()
+    const names = (count: number, end: string) => Array.from({ length: count }, (_, i) => `${i}.${end}`)
+    const files = (count: number, end: string, data: string | Uint8Array) => Object.fromEntries(names(count, end).map((n) => [n, data]))
+    const spaces = Buffer.alloc(24 * 1024 * 1024, ' ')
+    const { body } = await preview({
+      'one.zip': zip({ 'big.gpx': Buffer.alloc(26 * 1024 * 1024, ' ') }, 10),
+      // 24 MB for each file. The gzip content counts too.
+      'total.zip': zip(files(10, 'gpx.gz', gzipSync(spaces)), 10),
+      'many.zip': zip(files(51, 'gpx', 'x')),
+    })
+    const errorOf = (name: string) => body.errors.find((e: any) => e.fileName === name)?.error
+    expect(errorOf('big.gpx')).toContain('25 MB')
+    expect(errorOf('0.gpx.gz')).toContain('not a FIT')
+    expect(errorOf('9.gpx.gz')).toContain('200 MB')
+    expect(errorOf('many.zip')).toContain('50')
+  }, 20_000)
+
+  test('a title gives the type only if the file has no sport, and only with a full word', async () => {
+    const { preview } = await client()
+    for (const [sport, title, type] of [
+      ['AlpineSki', 'Last run', 'other'],
+      ['Workout', 'Crunches', 'other'],
+      ['trail_running', 'Walk to the gym', 'run'],
+      ['motorcycling', '', 'other'],
+      ['', 'Morning Run', 'run'],
+      ['Other', 'Lunch walk', 'walk'],
+      ['', 'Crunches', 'other'],
+    ]) {
+      const file = gpx(steady(600, 3), { type: sport }).replace('Morning &amp; easy', title)
+      expect([sport, title, (await preview({ 'a.gpx': file })).body.activities[0].type]).toEqual([sport, title, type])
+    }
+  })
+
+  test('a file with hundreds of points per second does not block the server', async () => {
+    const { preview } = await client()
+    const dense = Array.from({ length: 600 * 300 + 1 }, (_, i) => ({ sec: i / 300, m: i / 100 }))
+    const { body } = await preview({ 'dense.gpx': gpx(dense) })
+    expect(body.activities).toMatchObject([{ durationMin: 10, distanceKm: 1.8 }])
+  }, 4000)
 
   test('more than 50 files, or none, is refused', async () => {
     const { preview } = await client()
@@ -252,6 +343,30 @@ describe('matches and changes', () => {
 
     const again = await preview({ 'watch.fit': other })
     expect(again.body.activities[0].match).toMatchObject({ status: 'imported', workoutId: (await stored())[0].id })
+  })
+
+  test('a run just after its warm-up, and a run that a second device cut short, stay apart', async () => {
+    const part = (min: number, seconds: number) => gpx(steady(seconds, 3), { start: START + min * 60_000 })
+    for (const other of [part(-4.5, 240), part(1, 600)]) {
+      const it = await client()
+      const both = await it.preview({ ...fiveKm, 'other.gpx': other })
+      expect(both.body.activities.map((a: ImportActivity) => a.match.status)).toEqual(['new', 'new'])
+
+      await it.confirm(as('add', (await it.preview({ 'other.gpx': other })).body.activities))
+      const later = await it.preview(fiveKm)
+      expect(later.body.activities[0].match).toEqual({ status: 'new' })
+      expect((await it.confirm(as('add', later.body.activities))).body.added).toBe(1)
+    }
+  })
+
+  test('an old row with the type "weights" is similar to a strength file, and imported after its update', async () => {
+    const { preview, confirm, log } = await client()
+    const id = await log({ type: 'weights', date: '2026-03-02', exercises: ['bench'] })
+    const file = { 'gym.fit': fit([{ sport: 'training', subSport: 'strengthTraining', totalElapsedTime: 2700, totalTimerTime: 2700 }]) }
+    const { body } = await preview(file)
+    expect(body.activities[0].match).toMatchObject({ status: 'similar', workoutId: id })
+    expect((await confirm(as('update', body.activities))).body.updated).toBe(1)
+    expect((await preview(file)).body.activities[0].match).toMatchObject({ status: 'imported', workoutId: id })
   })
 
   test('a logged workout is similar only for the same day and type and an equal distance or duration', async () => {
@@ -396,6 +511,39 @@ describe('the plan and the coach', () => {
     expect(body.activities.filter((a: ImportActivity) => a.planSession).map((a: ImportActivity) => [a.planSession!.id, a.distanceKm])).toEqual([
       ['1-0', first.workout!.distanceKm],
     ])
+  })
+
+  test('the chat does not add an imported workout again, but it adds a different or a repeated one', async () => {
+    const { preview, confirm, stored, chat } = await client()
+    const gym = fit([{ sport: 'training', subSport: 'strengthTraining', startTime: new Date(START + 7_200_000), totalElapsedTime: 2700, totalTimerTime: 2700 }])
+    const { body } = await preview({ 'run.gpx': gpx(steady(1667, 3)), 'gym.fit': gym }, 'UTC')
+    await confirm(as('add', body.activities), 'UTC')
+    const date = '2026-03-02'
+
+    for (const same of [{ type: 'run', distance_km: 5 }, { type: 'run', duration_min: 30 }, { type: 'strength' }]) {
+      const result = await chat({ date, ...same })
+      expect(result).toMatchObject({ success: true, message: expect.stringContaining('already in the log') })
+      expect(result.workout_id).toBeUndefined()
+    }
+    expect(await stored()).toHaveLength(2)
+
+    for (const different of [
+      { type: 'run', distance_km: 10 },
+      { type: 'run', distance_km: 5, repeated: true },
+      { type: 'walk', distance_km: 5 },
+      { type: 'run', distance_km: 5, date: '2026-03-03' },
+      { type: 'strength', duration_min: 45, exercises: [{ name: 'bench', sets: [{ reps: 5, weight_kg: 80 }] }] },
+    ]) {
+      expect((await chat({ date, ...different })).workout_id).toBeString()
+    }
+  })
+
+  test('"Mark as done" still logs a second session on the day of an import', async () => {
+    const { preview, confirm, complete, sessions, planId } = await withPlan()
+    const { body } = await preview({ 'a.gpx': gpx(steady(1667, 3), at(addDays(monday, 1), '07:00:00')) }, 'UTC')
+    await confirm(as('add', body.activities), 'UTC')
+    expect((await complete({ planId, sessionId: '1-1', distanceKm: 5 })).status).toBe(200)
+    expect((await sessions()).map((s) => s.status)).toEqual(['done', 'done'])
   })
 
   test('the coach gets the heart rate, the climb, and the splits, but not the title', async () => {

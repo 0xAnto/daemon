@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { getSql, type Sql } from '@daemon/db'
 import { activePlan, loadPlans, loadWorkouts } from '../data'
 import { addDays, dateIn } from '../domain/dates'
@@ -5,7 +6,7 @@ import { planStatus, type PlanSessionStatus } from '../domain/plan'
 import { formatPace, type Workout } from '../domain/workout'
 import { checkActivity, toActivity, type Activity } from './activity'
 import { isImported, isSameActivity, isSimilar, workoutData, workoutLabel } from './match'
-import { parseFile } from './parse'
+import { openFile, zipBudget } from './parse'
 import { ImportError } from './raw'
 
 export interface ImportActivity extends Activity {
@@ -41,28 +42,39 @@ async function doneSessions(userId: string, timezone: string) {
       : []
 }
 
+/** The name can come from a ZIP file. */
+const showName = (name: string) => name.replace(/\p{Cc}/gu, '').slice(0, 200).toWellFormed()
+
 const detail = (a: Activity) => Object.values(a).filter((value) => value !== undefined).length
 
 export async function previewImport(userId: string, timezone: string, files: File[]): Promise<ImportPreview> {
   const found: (Activity & { key: string; fileName: string })[] = []
   const errors: ImportPreview['errors'] = []
-  for (const [i, file] of files.entries()) {
-    const fileName = file.name.slice(0, 200)
-    const messages = new Set<string>()
+  const fail = (name: string, err: unknown) => {
+    if (!(err instanceof ImportError)) console.error('Import file error:', err)
+    const entry = { fileName: showName(name), error: err instanceof ImportError ? err.message : 'This file cannot be read.' }
+    if (!errors.some((e) => isDeepStrictEqual(e, entry))) errors.push(entry)
+  }
+  const budget = zipBudget()
+  for (const file of files) {
     try {
-      for (const [k, raw] of (await parseFile(file)).entries()) {
+      for (const { name, parse } of await openFile(file, budget)) {
+        await Bun.sleep(0) // other requests can run between two files
         try {
-          found.push({ key: `${i}-${k}`, fileName, ...toActivity(raw, timezone) })
+          for (const raw of parse()) {
+            try {
+              found.push({ key: String(found.length), fileName: showName(name), ...toActivity(raw, timezone) })
+            } catch (err) {
+              fail(name, err)
+            }
+          }
         } catch (err) {
-          if (!(err instanceof ImportError)) throw err
-          messages.add(err.message)
+          fail(name, err)
         }
       }
     } catch (err) {
-      if (!(err instanceof ImportError)) console.error('Import file error:', err)
-      messages.add(err instanceof ImportError ? err.message : 'This file cannot be read.')
+      fail(file.name, err)
     }
-    for (const error of messages) errors.push({ fileName, error })
   }
   if (!found.length) return { activities: [], errors }
 

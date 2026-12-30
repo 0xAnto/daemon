@@ -15,6 +15,8 @@ const TIMER_GAP = 10
 const PAUSE_WINDOW = 5
 /** After this number of jumps in sequence, the new position is the correct one. */
 const MAX_JUMPS = 5
+/** Seconds between two points. More points give no better result, and the windows would make them slow. */
+const MIN_INTERVAL = 0.5
 /** Seconds on each side of a point for the mean height. */
 const ELEVATION_WINDOW = 10
 /** A climb must be this high, in meters, to count. */
@@ -127,7 +129,7 @@ function climb(points: Point[]): number {
  */
 export function readTrace(segments: Point[][], maxSpeed: number, withStops: boolean) {
   let last = -Infinity
-  const ordered = segments.map((segment) => segment.filter((p) => p.time > last && ((last = p.time), true)))
+  const ordered = segments.map((segment) => segment.filter((p) => p.time >= last + MIN_INTERVAL && ((last = p.time), true)))
   const all = ordered.flat()
 
   let steps: Step[]
