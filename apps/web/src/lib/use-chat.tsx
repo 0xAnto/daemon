@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { api, ApiError } from '@/lib/api'
 import { chatReducer, newMessage, type Threads } from '@/lib/chat-state'
 import { applyMutation } from '@/lib/dashboard-layout'
-import { syncPlanFromCoach } from '@/lib/plan-actions'
+import { syncPlan } from '@/lib/plan-actions'
 import { PLAN_TOOLS, resultStatus } from '@/lib/tools'
 import { refresh } from '@/lib/use-query'
 import type { ChatMessage } from '@/types'
@@ -74,7 +74,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (chunk.type === 'ui_mutation') applyMutation(chunk.mutation)
         if (chunk.type === 'tool_call_start' && PLAN_TOOLS.includes(chunk.toolName)) planCalls.add(chunk.toolCallId)
         if (chunk.type === 'tool_result' && planCalls.has(chunk.toolCallId) && resultStatus(chunk.result) === 'done') {
-          void syncPlanFromCoach()
+          void syncPlan()
         }
         dispatch({ type: 'chunk', sessionId, replyId, chunk })
         if (chunk.type === 'done' || chunk.type === 'error') {
@@ -113,7 +113,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       flushSync(() =>
         dispatch({ type: 'approval', sessionId, approvalId, patch: { status: approval.status }, reply: message }),
       )
-      await syncPlanFromCoach()
+      await syncPlan()
       refresh()
     } catch (err) {
       const { message, status } = err as ApiError
