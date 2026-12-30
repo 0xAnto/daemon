@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react'
 import { ArrowRight } from 'lucide-react'
+import { ChangeList, WeekDistance } from '@/components/plan/change-list'
 import { WeekBars } from '@/components/plan/week-bars'
 import { WeekStrip } from '@/components/plan/week-strip'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -6,7 +8,7 @@ import { api } from '@/lib/api'
 import { formatDay, formatNumber, plural } from '@/lib/format'
 import { planMetric } from '@/lib/plan'
 import { useQuery } from '@/lib/use-query'
-import type { PlanView } from '@/types'
+import type { ApprovalPlan, PlanView } from '@/types'
 
 function range(values: number[], unit = ''): string {
   if (values.length === 0) return '–'
@@ -29,10 +31,12 @@ function facts(plan: PlanView): Record<string, string> {
   }
 }
 
-/** The plan that waits for approval, compared to the current plan. Shows nothing if the server cannot build it. */
-export function PlanPreview({ approvalId }: { approvalId: string }) {
+/** The plan that waits for approval, compared to the current plan. Shows the fallback if the server cannot build it. */
+export function PlanPreview({ approvalId, fallback }: { approvalId: string; fallback?: ReactNode }) {
   const { data, error } = useQuery(`approval-plan:${approvalId}`, () => api.getApprovalPlan(approvalId))
-  if (!data) return error ? null : <Skeleton className="h-48" />
+  if (!data) return error ? fallback : <Skeleton className="h-48" />
+
+  if (data.kind === 'adjust') return <WeekPreview plan={data} />
 
   const { current, proposed } = data
   const before = current && facts(current)
@@ -77,6 +81,17 @@ export function PlanPreview({ approvalId }: { approvalId: string }) {
           <WeekStrip plan={proposed} week={firstWeek} />
         </section>
       )}
+    </div>
+  )
+}
+
+function WeekPreview({ plan: { week, reason, changes, current, proposed } }: { plan: Extract<ApprovalPlan, { kind: 'adjust' }> }) {
+  const distance = (plan: PlanView | null) => plan?.schedule.find((w) => w.week === week)?.load.plannedKm ?? 0
+  return (
+    <div className="flex flex-col gap-3">
+      {reason && <p className="text-pretty text-muted-foreground">{reason}</p>}
+      <WeekDistance label={`Distance in week ${week}`} before={distance(current)} after={distance(proposed)} />
+      <ChangeList changes={changes.map((change) => (change.reason === reason ? { ...change, reason: '' } : change))} />
     </div>
   )
 }

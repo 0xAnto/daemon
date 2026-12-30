@@ -1,11 +1,13 @@
 import { Link } from 'react-router-dom'
 import { cn } from 'cn'
 import { WorkoutLog } from '@/components/dashboard/workout-log'
+import { ImportButton } from '@/components/import/import-provider'
 import { ErrorState, LoadingState, Page } from '@/components/page'
 import { ChangeStrip } from '@/components/plan/change-strip'
 import { CoachNotes } from '@/components/plan/coach-notes'
 import { FirstRun } from '@/components/plan/first-run'
 import { PlanProvider } from '@/components/plan/plan-context'
+import { ReviewCard } from '@/components/plan/review-card'
 import { TodayHero } from '@/components/plan/today-hero'
 import { WeekBoard, WeekNumbers } from '@/components/plan/week-board'
 import { Button } from '@/components/ui/button'
@@ -21,7 +23,7 @@ const MAX_NOTES = 2
 export default function Today() {
   const { data: plan, error, reload } = useQuery('plan', api.getPlan)
   return (
-    <Page title="Today" detail={formatDay(new Date(), { weekday: 'long' })}>
+    <Page title="Today" detail={formatDay(new Date(), { weekday: 'long' })} actions={<ImportButton />}>
       {plan === undefined &&
         (error ? <ErrorState title="Could not load your plan" error={error} onRetry={reload} /> : <LoadingState rows={2} className="h-56" />)}
       {plan === null && <NoPlan />}
@@ -41,6 +43,7 @@ function PlannedDay({ plan }: { plan: PlanView }) {
   const more = plan.insights.length - notes.length
   return (
     <>
+      <ReviewCard />
       <div className="@container">
         <div className={cn('grid gap-4', notes.length > 0 && '@4xl:grid-cols-[3fr_2fr]')}>
           <TodayHero />
@@ -69,7 +72,7 @@ function PlannedDay({ plan }: { plan: PlanView }) {
               <Link to="/plan">Full plan</Link>
             </Button>
           </div>
-          <ChangeStrip />
+          <ChangeStrip week={week.week} />
           <WeekBoard week={week} />
         </section>
       )}

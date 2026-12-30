@@ -5,6 +5,8 @@ import { getPlan } from './tools/get-plan'
 import { saveTrainingPlan } from './tools/save-training-plan'
 import { deleteTrainingPlan } from './tools/delete-training-plan'
 import { moveSessionTool } from './tools/move-session'
+import { getWeekReview } from './tools/get-week-review'
+import { adjustWeekTool } from './tools/adjust-week'
 import { FITNESS_SYSTEM_PROMPT } from './prompts'
 import { buildFitnessContext } from './context'
 
@@ -21,7 +23,16 @@ export const fitnessManifest: SkillManifest = {
     instructions: FITNESS_SYSTEM_PROMPT,
   },
 
-  tools: [logWorkout, getProgress, getPlan, saveTrainingPlan, moveSessionTool, deleteTrainingPlan],
+  tools: [
+    logWorkout,
+    getProgress,
+    getPlan,
+    getWeekReview,
+    saveTrainingPlan,
+    moveSessionTool,
+    adjustWeekTool,
+    deleteTrainingPlan,
+  ],
 
   memorySchema: {
     entityTypes: [
@@ -40,6 +51,14 @@ export const fitnessManifest: SkillManifest = {
             notes: { type: 'string' },
             date: { type: 'string' },
             pace_per_km: { type: 'string' },
+            started_at: { type: 'string' },
+            avg_hr: { type: 'number' },
+            max_hr: { type: 'number' },
+            elevation_m: { type: 'number' },
+            splits: { type: 'array' },
+            title: { type: 'string' },
+            source: { type: 'string' },
+            import_id: { type: 'string' },
           },
         },
       },

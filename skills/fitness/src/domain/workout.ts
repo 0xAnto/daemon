@@ -15,6 +15,14 @@ export interface Exercise {
   sets: WorkoutSet[]
 }
 
+/** One km of a run. */
+export interface Split {
+  /** Length. Less than 1 only for the last split. */
+  km: number
+  sec: number
+  hr?: number
+}
+
 export interface Workout {
   id: string
   type: string
@@ -27,6 +35,26 @@ export interface Workout {
   exercises?: (Exercise | string)[]
   /** See `planSessionKey`. */
   plan_session?: string
+  /** An import adds the fields below. */
+  started_at?: string
+  avg_hr?: number
+  max_hr?: number
+  elevation_m?: number
+  splits?: Split[]
+  title?: string
+  source?: 'import'
+  import_id?: string
+}
+
+type Effort = Pick<Workout, 'distance_km' | 'duration_min'>
+
+/** True if the distance or the time agrees within 15%, because the user gives approximate values. Undefined if there is nothing to compare. */
+export function isSameEffort(measured: Effort, told: Effort): boolean | undefined {
+  const pairs = [
+    [measured.distance_km, told.distance_km],
+    [measured.duration_min, told.duration_min],
+  ].filter((pair): pair is [number, number] => Boolean(pair[0] && pair[1]))
+  return pairs.length ? pairs.some(([a, b]) => Math.abs(a - b) <= 0.15 * b) : undefined
 }
 
 /** Minutes and seconds for each km, for example "6:00". */

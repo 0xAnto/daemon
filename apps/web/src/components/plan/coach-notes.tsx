@@ -7,9 +7,9 @@ import { usePlan } from '@/components/plan/plan-context'
 import { Button } from '@/components/ui/button'
 import { allSessions } from '@/lib/plan'
 import { moveSession } from '@/lib/plan-actions'
-import type { PlanInsight } from '@/types'
+import type { PlanInsight, SourceRef } from '@/types'
 
-const tones = {
+export const tones = {
   good: { Icon: ThumbsUp, className: 'text-done' },
   info: { Icon: Info, className: 'text-muted-foreground' },
   warning: { Icon: TriangleAlert, className: 'text-warning' },
@@ -85,20 +85,25 @@ function Note({ insight, onShow }: { insight: PlanInsight; onShow?: (week: numbe
               {action.label}
             </AskButton>
           )}
-          {source && /^https?:\/\//.test(source.url) && (
-            <a
-              href={source.url}
-              target="_blank"
-              rel="noreferrer"
-              className="text-xs text-pretty text-muted-foreground underline underline-offset-4 hover:text-foreground"
-            >
-              {source.name}
-              <ExternalLink className="ml-1 inline size-3" aria-hidden />
-              <span className="sr-only">(opens in a new tab)</span>
-            </a>
-          )}
+          <SourceLink source={source} />
         </div>
       </div>
     </li>
+  )
+}
+
+export function SourceLink({ source }: { source?: SourceRef }) {
+  if (!source || !/^https?:\/\//.test(source.url)) return null
+  return (
+    <a
+      href={source.url}
+      target="_blank"
+      rel="noreferrer"
+      className="text-xs text-pretty text-muted-foreground underline underline-offset-4 hover:text-foreground"
+    >
+      {source.name}
+      <ExternalLink className="ml-1 inline size-3" aria-hidden />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
   )
 }

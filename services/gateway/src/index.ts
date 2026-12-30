@@ -7,6 +7,7 @@ import { approvals } from './routes/approvals'
 import { chat } from './routes/chat'
 import { fitness } from './routes/fitness'
 import { health } from './routes/health'
+import { imports } from './routes/import'
 import { memory } from './routes/memory'
 import { runs } from './routes/runs'
 import { sessions } from './routes/sessions'
@@ -26,6 +27,7 @@ app.use('*', logger())
 app.use('/v1/*', authMiddleware)
 
 app.route('/', health)
+app.route('/', imports)
 app.route('/', approvals)
 app.route('/', chat)
 app.route('/', fitness)
@@ -50,5 +52,6 @@ if (import.meta.main) {
 export default {
   port,
   fetch: app.fetch,
+  maxRequestBodySize: 512 * 1024 * 1024, // an import of many files
   idleTimeout: 120, // seconds; the chat route writes more often than this
 }

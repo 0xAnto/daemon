@@ -7,6 +7,8 @@ const labels: Record<string, { running: string; done: string; failed: string }> 
   get_plan: { running: 'Reading training plan', done: 'Read training plan', failed: 'Could not read training plan' },
   save_training_plan: { running: 'Saving training plan', done: 'Saved training plan', failed: 'Could not save training plan' },
   move_session: { running: 'Moving session', done: 'Moved session', failed: 'Could not move session' },
+  get_week_review: { running: 'Reviewing the week', done: 'Reviewed the week', failed: 'Could not review the week' },
+  adjust_week: { running: 'Changing the week', done: 'Changed the week', failed: 'Could not change the week' },
   delete_training_plan: { running: 'Deleting training plan', done: 'Deleted training plan', failed: 'Could not delete training plan' },
   search_knowledge: { running: 'Searching knowledge base', done: 'Searched knowledge base', failed: 'Could not search knowledge base' },
   update_profile: { running: 'Updating profile', done: 'Updated profile', failed: 'Could not update profile' },
@@ -26,18 +28,22 @@ export function toolLabel(name: string, status: ToolCall['status']): string {
 }
 
 /** These tools change what the plan shows. */
-export const PLAN_TOOLS = ['log_workout', 'move_session', 'save_training_plan', 'delete_training_plan']
+export const PLAN_TOOLS = ['log_workout', 'move_session', 'save_training_plan', 'delete_training_plan', 'adjust_week']
+
+/** The approval card of these tools shows the new plan. */
+export const PLAN_REQUESTS = ['save_training_plan', 'adjust_week']
 
 const PLAN_QUESTION = /\b(plan|schedule|week|today|tomorrow|sessions?|workouts?)\b/i
 
 function isAboutSchedule({ toolCalls, approvals }: ChatMessage, question: string): boolean {
+  const requests = approvals.filter((a) => PLAN_REQUESTS.includes(a.toolName))
   // The approval card shows the new plan. The present plan next to it is confusing.
-  if (approvals.some((a) => a.toolName === 'save_training_plan' && a.status !== 'approved')) return false
+  if (requests.some((a) => a.status !== 'approved')) return false
   return (
-    approvals.some((a) => a.toolName === 'save_training_plan' && a.status === 'approved') ||
+    requests.length > 0 ||
     toolCalls.some(({ name, status, args }) => {
       if (status !== 'done') return false
-      if (name === 'move_session' || name === 'save_training_plan') return true
+      if (name === 'move_session' || PLAN_REQUESTS.includes(name)) return true
       if (name !== 'get_plan') return false
       // The model also reads the plan for questions that are not about it. After a reload there are no arguments.
       const focus = (args as { focus?: string } | undefined)?.focus

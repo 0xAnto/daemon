@@ -15,6 +15,8 @@ export function workoutLine(w: Workout): string {
     w.duration_min ? `${w.duration_min} min` : null,
     w.distance_km ? `${w.distance_km} km` : null,
     w.pace_per_km ? `${w.pace_per_km}/km` : null,
+    w.avg_hr ? `avg HR ${w.avg_hr}` : null,
+    w.elevation_m ? `+${w.elevation_m} m` : null,
     exercises.length ? clip(exercises.join('; '), 120) : null,
   ]
     .filter(Boolean)

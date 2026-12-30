@@ -1,10 +1,12 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ToolDefinition } from '@daemon/shared'
 import { getSql } from '@daemon/db'
+import { workoutLine } from '../context'
 import { loadWorkouts } from '../data'
 import { dateIn, isValidDate } from '../domain/dates'
+import { sessionType } from '../domain/plan'
 import { normalizeExercise, personalRecords } from '../domain/strength'
-import { CARDIO_TYPES, WORKOUT_TYPES, formatPace, type Exercise, type Workout } from '../domain/workout'
+import { CARDIO_TYPES, WORKOUT_TYPES, formatPace, isSameEffort, type Exercise, type Workout } from '../domain/workout'
 
 export { WORKOUT_TYPES }
 
@@ -121,6 +123,15 @@ export const logWorkout: ToolDefinition = {
       return {
         success: true,
         message: `This ${type} workout on ${data.date} is already in the log. It was not added again.`,
+      }
+    }
+    const imported = previous.find(
+      (w) => w.started_at && sessionType(w.type) === type && w.date === data.date && (isSameEffort(w, data) ?? true),
+    )
+    if (!input.repeated && !data.exercises?.length && imported) {
+      return {
+        success: true,
+        message: `This ${type} workout on ${data.date} is already in the log from a file: ${workoutLine(imported)}. It was not added again. If the user can mean a second workout, ask them.`,
       }
     }
     const [row] = await sql`
