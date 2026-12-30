@@ -12,7 +12,7 @@ export async function loadWorkouts(
   sql: Sql = getSql(),
 ): Promise<Workout[]> {
   // ponytail: one person's history fits in memory. Filter in SQL if it grows past this cap.
-  const rows = await getSql()`
+  const rows = await sql`
     SELECT id, data, created_at
     FROM skill_data
     WHERE user_id = ${userId} AND skill_id = 'fitness' AND entity_type = 'workout'
@@ -58,6 +58,18 @@ export async function loadPlanView(
   return plan ? planView(plan, workouts, dateIn(timezone), timezone, options) : null
 }
 
+/** The active plan. No other request can change it before the transaction ends. */
+export async function lockActivePlan(sql: Sql, userId: string): Promise<PlanRow | undefined> {
+  const [row] = await sql`
+    SELECT id, data, created_at FROM skill_data
+    WHERE user_id = ${userId} AND skill_id = 'fitness' AND entity_type = 'training_plan'
+      AND (data->>'active')::boolean = true
+    ORDER BY created_at DESC LIMIT 1
+    FOR UPDATE
+  `
+  return row && { id: row.id, data: row.data, createdAt: row.created_at }
+}
+
 export type MoveResult = { plan: PlanView; move: PlanMove } | { conflict: boolean; error: string }
 
 /** Changes the day of one session of the active plan. `planId` and `fromDay` are the state that the caller saw. */
@@ -69,15 +81,8 @@ export async function moveSession(
   const workouts = await loadWorkouts(userId, timezone)
   const result = await getSql().begin(async (tx): Promise<MoveResult> => {
     const sql = tx as unknown as Sql // the postgres types drop the call signature
-    const [found] = await sql`
-      SELECT id, data, created_at FROM skill_data
-      WHERE user_id = ${userId} AND skill_id = 'fitness' AND entity_type = 'training_plan'
-        AND (data->>'active')::boolean = true
-      ORDER BY created_at DESC LIMIT 1
-      FOR UPDATE
-    `
-    if (!found || (planId && found.id !== planId)) return { conflict: true, error: 'This plan is not active any more.' }
-    const row: PlanRow = { id: found.id, data: found.data, createdAt: found.created_at }
+    const row = await lockActivePlan(sql, userId)
+    if (!row || (planId && row.id !== planId)) return { conflict: true, error: 'This plan is not active any more.' }
     const at = locateSession(row.data, sessionId)
     if (!at) return { conflict: true, error: 'This session is not in the active plan.' }
     if (fromDay && dayIndex(String(at.session.day)) !== dayIndex(fromDay)) {
