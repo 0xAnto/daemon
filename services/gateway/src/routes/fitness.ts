@@ -1,14 +1,19 @@
 import { Hono } from 'hono'
 import { KeyedLock, toolError } from '@daemon/agent-runtime'
 import {
+  FEELS,
+  decideReview,
   deleteWorkout,
   liftHistories,
   linkWorkout,
   loadPlanView,
+  loadReview,
   loadWorkouts,
   moveSession,
   planSessionKey,
   safeTimezone,
+  undoReview,
+  type Feel,
 } from '@daemon/skill-fitness'
 import { toolExecutor } from '../agent'
 import type { AuthEnv } from '../middleware/auth'
@@ -80,6 +85,51 @@ fitness.post('/v1/fitness/plan/complete', async (c) => {
   } finally {
     release()
   }
+})
+
+const isFeel = (value: unknown): value is Feel => FEELS.includes(value as Feel)
+const weekNumber = (value: unknown) => (Number.isInteger(value) && Number(value) > 0 ? Number(value) : null)
+
+fitness.get('/v1/fitness/review', async (c) => {
+  const { week, feel } = c.req.query()
+  if (week && !weekNumber(Number(week))) return c.json({ error: 'week must be a whole number from 1' }, 400)
+  if (feel && !isFeel(feel)) return c.json({ error: `feel must be one of: ${FEELS.join(', ')}` }, 400)
+  const review = await loadReview(c.get('userId'), safeTimezone(c.req.query('timezone')), {
+    week: week ? Number(week) : undefined,
+    feel: feel ? (feel as Feel) : undefined,
+  })
+  return c.json({ review })
+})
+
+fitness.post('/v1/fitness/review', async (c) => {
+  const body = await readJson(c)
+  const { feel, decision, sessionIds } = body ?? {}
+  const [planId, version] = [body?.planId, body?.version].map(text)
+  const week = weekNumber(body?.week)
+  if (!planId || !version || !week) return c.json({ error: 'planId, week and version are required' }, 400)
+  if (decision !== 'apply' && decision !== 'keep') return c.json({ error: 'decision must be "apply" or "keep"' }, 400)
+  if (feel != null && !isFeel(feel)) return c.json({ error: `feel must be one of: ${FEELS.join(', ')}` }, 400)
+  if (sessionIds != null && !(Array.isArray(sessionIds) && sessionIds.every((id) => typeof id === 'string'))) {
+    return c.json({ error: 'sessionIds must be a list of session ids' }, 400)
+  }
+  const result = await decideReview(c.get('userId'), safeTimezone(text(body?.timezone)), {
+    planId,
+    week,
+    version,
+    feel: feel ?? undefined,
+    decision,
+    sessionIds: sessionIds ?? undefined,
+  })
+  return 'error' in result ? c.json(result, 409) : c.json(result)
+})
+
+fitness.post('/v1/fitness/review/undo', async (c) => {
+  const body = await readJson(c)
+  const planId = text(body?.planId)
+  const week = weekNumber(body?.week)
+  if (!planId || !week) return c.json({ error: 'planId and week are required' }, 400)
+  const result = await undoReview(c.get('userId'), safeTimezone(text(body?.timezone)), { planId, week })
+  return 'error' in result ? c.json(result, 409) : c.json(result)
 })
 
 fitness.delete('/v1/fitness/workouts/:id', async (c) => {
