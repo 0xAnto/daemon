@@ -9,7 +9,7 @@ import {
   type PlanSessionStatus,
   type PlanStatus,
 } from './plan'
-import { exerciseLines, type Workout } from './workout'
+import { exerciseLines, type Split, type Workout } from './workout'
 
 export interface PlanMove {
   day: string
@@ -19,7 +19,17 @@ export interface PlanMove {
 }
 
 export interface PlanViewSession extends PlanSessionStatus {
-  workout?: { id: string; durationMin?: number; distanceKm?: number; pacePerKm?: string; exercises: string[] }
+  workout?: {
+    id: string
+    durationMin?: number
+    distanceKm?: number
+    pacePerKm?: string
+    avgHr?: number
+    maxHr?: number
+    elevationM?: number
+    splits?: Split[]
+    exercises: string[]
+  }
 }
 
 export interface PlanViewWeek {
@@ -65,6 +75,10 @@ export function planView(
           durationMin: w.duration_min,
           distanceKm: w.distance_km,
           pacePerKm: w.pace_per_km,
+          avgHr: w.avg_hr,
+          maxHr: w.max_hr,
+          elevationM: w.elevation_m,
+          splits: w.splits,
           exercises: exerciseLines(w),
         },
       }

@@ -4,13 +4,19 @@ import { locateSession, type PlanRow } from './domain/plan'
 import { planView, type PlanMove, type PlanView } from './domain/plan-view'
 import type { Workout } from './domain/workout'
 
-/** All workouts, newest first. */
-export async function loadWorkouts(userId: string, timezone: string): Promise<Workout[]> {
+/** All workouts, newest first. `range` gives only those that were created in it. */
+export async function loadWorkouts(
+  userId: string,
+  timezone: string,
+  range?: { from: Date; to: Date },
+  sql: Sql = getSql(),
+): Promise<Workout[]> {
   // ponytail: one person's history fits in memory. Filter in SQL if it grows past this cap.
   const rows = await getSql()`
     SELECT id, data, created_at
     FROM skill_data
     WHERE user_id = ${userId} AND skill_id = 'fitness' AND entity_type = 'workout'
+      ${range ? sql`AND created_at BETWEEN ${range.from} AND ${range.to}` : sql``}
     ORDER BY created_at DESC
     LIMIT 2000
   `
