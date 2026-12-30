@@ -15,6 +15,14 @@ export interface Exercise {
   sets: WorkoutSet[]
 }
 
+/** One km of a run. */
+export interface Split {
+  /** Length. Less than 1 only for the last split. */
+  km: number
+  sec: number
+  hr?: number
+}
+
 export interface Workout {
   id: string
   type: string
@@ -27,6 +35,15 @@ export interface Workout {
   exercises?: (Exercise | string)[]
   /** See `planSessionKey`. */
   plan_session?: string
+  /** An import adds the fields below. */
+  started_at?: string
+  avg_hr?: number
+  max_hr?: number
+  elevation_m?: number
+  splits?: Split[]
+  title?: string
+  source?: 'import'
+  import_id?: string
 }
 
 /** Minutes and seconds for each km, for example "6:00". */
