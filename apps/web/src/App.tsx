@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { AppSidebar } from '@/components/app-sidebar'
 import { CoachPanel } from '@/components/coach/coach-panel'
+import { ImportProvider } from '@/components/import/import-provider'
 import { LoadingState } from '@/components/page'
 import { ThemeProvider } from '@/components/theme-provider'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
@@ -13,6 +14,7 @@ import { useMedia } from '@/lib/use-media'
 import Coach from '@/pages/Coach'
 import Memory from '@/pages/Memory'
 import Plan from '@/pages/Plan'
+import Review from '@/pages/Review'
 import RunDetail from '@/pages/RunDetail'
 import Runs from '@/pages/Runs'
 import Today from '@/pages/Today'
@@ -65,19 +67,22 @@ export default function App() {
       <TooltipProvider delayDuration={300}>
         <ChatProvider>
           <CoachProvider>
-            <Routes>
-              <Route element={<Shell />}>
-                <Route path="/" element={<Today />} />
-                <Route path="/chat/:sessionId" element={<Coach />} />
-                <Route path="/plan" element={<Plan />} />
-                <Route path="/progress" element={<Progress />} />
-                <Route path="/dashboard" element={<Navigate to="/progress" replace />} />
-                <Route path="/memory" element={<Memory />} />
-                <Route path="/runs" element={<Runs />} />
-                <Route path="/runs/:runId" element={<RunDetail />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
+            <ImportProvider>
+              <Routes>
+                <Route element={<Shell />}>
+                  <Route path="/" element={<Today />} />
+                  <Route path="/chat/:sessionId" element={<Coach />} />
+                  <Route path="/plan" element={<Plan />} />
+                  <Route path="/plan/review/:week" element={<Review />} />
+                  <Route path="/progress" element={<Progress />} />
+                  <Route path="/dashboard" element={<Navigate to="/progress" replace />} />
+                  <Route path="/memory" element={<Memory />} />
+                  <Route path="/runs" element={<Runs />} />
+                  <Route path="/runs/:runId" element={<RunDetail />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Route>
+              </Routes>
+            </ImportProvider>
           </CoachProvider>
         </ChatProvider>
         <Toaster position="top-center" />

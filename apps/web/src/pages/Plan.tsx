@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { AskButton } from '@/components/coach/ask'
 import { ErrorState, LoadingState, Page } from '@/components/page'
 import { ChangeStrip } from '@/components/plan/change-strip'
@@ -128,6 +129,7 @@ function Schedule({ plan }: { plan: PlanView }) {
                 {start.week === plan.currentWeek ? 'This week' : `Week ${start.week}`}
               </Button>
             )}
+            {week.week <= plan.currentWeek && <ReviewLink key={week.week} week={week.week} />}
             <WeekNumbers week={week} />
           </div>
         </div>
@@ -137,5 +139,16 @@ function Schedule({ plan }: { plan: PlanView }) {
 
       <CoachNotes notes={plan.insights} onShow={setSelected} />
     </>
+  )
+}
+
+/** Shown for a week that has a review. */
+function ReviewLink({ week }: { week: number }) {
+  const { data: review } = useQuery(`review:${week}`, () => api.getReview({ week }))
+  if (!review) return null
+  return (
+    <Button asChild variant={review.status === 'open' ? 'default' : 'outline'} size="sm">
+      <Link to={`/plan/review/${week}`}>Week {week} review</Link>
+    </Button>
   )
 }

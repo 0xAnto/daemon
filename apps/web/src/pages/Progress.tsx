@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { RotateCcw } from 'lucide-react'
+import { ImportButton } from '@/components/import/import-provider'
 import { ErrorState, LoadingState, Page } from '@/components/page'
 import { DynamicRenderer } from '@/components/registry/dynamic-renderer'
 import { Button } from '@/components/ui/button'
@@ -26,12 +27,15 @@ export default function Progress() {
     <Page
       title="Progress"
       actions={
-        isChanged && (
-          <Button variant="outline" size="sm" onClick={resetLayout}>
-            <RotateCcw />
-            Reset layout
-          </Button>
-        )
+        <>
+          {isChanged && (
+            <Button variant="outline" size="sm" onClick={resetLayout}>
+              <RotateCcw />
+              Reset layout
+            </Button>
+          )}
+          <ImportButton />
+        </>
       }
     >
       {failed.length > 0 && (
