@@ -4,12 +4,22 @@ import { activePlan, loadPlans, loadWorkouts } from '../data'
 import { addDays, dateIn } from '../domain/dates'
 import { planStatus } from '../domain/plan'
 import { liftHistories } from '../domain/strength'
-import { WORKOUT_TYPES } from '../domain/workout'
+import { WORKOUT_TYPES, formatPace, type Workout } from '../domain/workout'
+
+const MAX_SPLITS = 21
+
+/** For example "2026-03-02: 6:00 (140), 5:50 (146)". */
+function splitLine({ date, splits = [] }: Workout): string {
+  const items = splits
+    .slice(0, MAX_SPLITS)
+    .map(({ km, sec, hr }) => `${km < 1 ? `${km} km at ` : ''}${formatPace(sec / 60, km)}${hr ? ` (${hr})` : ''}`)
+  return `${date}: ${items.join(', ')}${splits.length > MAX_SPLITS ? ', …' : ''}`
+}
 
 export const getProgress: ToolDefinition = {
   name: 'get_progress',
   description:
-    'Get the user\'s workout history, totals, per-lift history and best sets, and planned versus completed sessions. Call this when the user asks about their fitness progress, history, or stats.',
+    'Get the user\'s workout history, totals, per-lift history and best sets, the km splits of the newest runs, and planned versus completed sessions. Call this when the user asks about their fitness progress, history, or stats.',
   parameters: {
     type: 'object',
     properties: {
@@ -50,6 +60,7 @@ export const getProgress: ToolDefinition = {
       .filter((lift) => lift.history.length > 0)
       .slice(0, 8)
 
+    const runs = inWindow.filter((w) => w.type === 'run' && w.splits?.length).slice(0, 2)
     const row = activePlan(plans)
     const plan = row ? planStatus(row, all, today, ctx.timezone) : null
 
@@ -64,6 +75,7 @@ export const getProgress: ToolDefinition = {
         avg_duration_min: timed > 0 ? Math.round(totalMinutes / timed) : 0,
       },
       lifts,
+      ...(runs.length > 0 && { pace_and_hr_per_km: runs.map(splitLine) }),
       plan: plan && {
         name: plan.name,
         current_week: plan.currentWeek,
