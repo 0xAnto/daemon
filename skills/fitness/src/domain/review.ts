@@ -1,8 +1,9 @@
 import { addDays, mondayOf } from './dates'
-import { sessionType, type PlanRow } from './plan'
+import { locateSession, sessionType, type PlanRow } from './plan'
 import {
   REST,
   hasAmounts,
+  minutesFor,
   roundKm,
   roundMin,
   sameValues,
@@ -70,6 +71,9 @@ const RULES = {
   minFactor: 0.5,
   minKm: 3,
   minMin: 20,
+  /** After a week that a review made shorter, the running rises by 25% at most. A larger step is "a big step up" on the Plan page. */
+  stepUp: 1.25,
+  minFactorAfterCut: 0.25,
   /** A volume difference below 10% does not change the plan. */
   minCut: 0.9,
   /** A next week at or below this part of the present plan is already a lighter week. */
@@ -93,7 +97,10 @@ const PROGRESS_SOURCE = {
 }
 
 const HARD_WORDS = /\b(?:tempo|threshold|intervals?|repeats?|repetitions|fartlek|sprints?)\b/i
-const RACE_WORDS = /\brace\b(?![\s-]*(?:pace|effort|rhythm|speed))|\btime[\s-]trial\b|\bparkrun\b/i
+/** A race or a time trial at the end of a phrase or before its place, distance, or day. */
+const RACE_WORDS = /^(.*?)\b(?:race(?:[\s-]day)?|time[\s-]trial|parkrun)(?=$|\s+(?:in|at|on|with|of|through|around|over|and|the|your|a|\d))/i
+/** Words before "race" that make it a training run, for example "long run on the race course" or "shakeout before the race". */
+const TRAINING_WORDS = /\b(?:before|after|until|for|like|as|during|not?|skip|practi[cs]e|rehears\w*|simulat\w*|prepar\w*|mock|test|long|easy|recovery|shakeout|tempo|threshold|intervals?|jog|training)\b/i
 
 type Unit = 'km' | 'min' | 'runs'
 
@@ -101,7 +108,12 @@ const sum = (values: (number | undefined)[]) => Math.round(values.reduce<number>
 const training = (week: PlanViewWeek) => week.sessions.filter((s) => s.type !== 'rest')
 const runsOf = (week: PlanViewWeek) => week.sessions.filter((s) => s.type === 'run')
 const canChange = (s: PlanViewSession) => s.status === 'today' || s.status === 'upcoming'
-const isRace = (s: PlanViewSession) => RACE_WORDS.test(s.description)
+const isRace = (s: PlanViewSession) =>
+  s.intensity !== 'easy' &&
+  s.description.split(/[,.;:!()]| [-–—] /).some((phrase) => {
+    const race = RACE_WORDS.exec(phrase.trim())
+    return !!race && !TRAINING_WORDS.test(race[1])
+  })
 const isHard = (s: PlanViewSession) => s.intensity === 'hard' || (!s.intensity && s.type === 'run' && (HARD_WORDS.test(s.description) || isRace(s)))
 const plannedIn = (s: PlanViewSession, unit: Unit) => (unit === 'km' ? s.distanceKm : unit === 'min' ? s.durationMin : 1)
 const doneIn = (w: Workout, unit: Unit) => (unit === 'km' ? w.distance_km : unit === 'min' ? w.duration_min : 1)
@@ -118,8 +130,8 @@ function commonUnit(planned: PlanViewSession[], actual: Workout[]): Unit {
 }
 
 /** The run that the plan calls long, or the easy run that is clearly longer than the other runs. */
-function longRun(week: PlanViewWeek): PlanViewSession | undefined {
-  const runs = runsOf(week).filter((s) => !isRace(s))
+function longRun(sessions: PlanViewSession[]): PlanViewSession | undefined {
+  const runs = sessions.filter((s) => s.type === 'run' && !isRace(s))
   const named = runs.find((s) => /\blong(?:er|est)?\b(?! as\b)/i.test(s.description))
   if (named || runs.length < 2) return named
   const unit = commonUnit(runs, [])
@@ -153,7 +165,7 @@ export function weekReview(
     stored?.changes.flatMap((c) => {
       const session = inNext.get(c.sessionId)
       return session ? [{ ...c, day: session.day, date: session.date }] : []
-    }) ?? (status === 'open' && next ? suggestChanges(week, next, next.week === view.weeks, workouts, today, feel) : [])
+    }) ?? (status === 'open' && next ? suggestChanges(row.data, week, next, next.week === view.weeks, workouts, today, feel) : [])
 
   const facts = weekFacts(week, workouts)
   const before = view.schedule.find((w) => w.week === weekNumber - 1 && training(w).length)
@@ -247,13 +259,12 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 function headline(week: PlanViewWeek, facts: WeekFacts, workouts: Workout[]): string {
   const runs = runsOf(week)
-  const unit = runs.length ? commonUnit(runs, weekRuns(week, workouts)) : 'runs'
+  const actual = weekRuns(week, workouts)
+  const unit = runs.length ? commonUnit(runs, actual) : 'runs'
   const amount =
-    unit === 'km'
-      ? ` and ${facts.doneKm} of ${facts.plannedKm} km`
-      : unit === 'min' && training(week).every((s) => s.durationMin)
-        ? ` and ${facts.doneMin} of ${facts.plannedMin} min`
-        : ''
+    unit === 'runs'
+      ? ''
+      : ` and ran ${sum(actual.map((w) => doneIn(w, unit)))} of ${sum(runs.map((s) => plannedIn(s, unit)))} ${unit}`
   return `You did ${facts.sessionsDone} of ${plural(facts.sessionsPlanned, 'session')}${amount}.`
 }
 
@@ -274,7 +285,7 @@ function weekNotes(week: PlanViewWeek, extra: Workout[], feel: Feel | undefined,
       },
     )
   }
-  if (sessions.some((s) => s.status === 'today')) {
+  if (feel !== 'pain' && sessions.some((s) => s.status === 'today')) {
     result.push({ tone: 'info', text: 'You still have a session today. Log it first, because it can change this review.' })
   }
   if (feel === 'easy') {
@@ -295,12 +306,48 @@ function weekNotes(week: PlanViewWeek, extra: Workout[], feel: Feel | undefined,
   return result.slice(0, 3)
 }
 
+/** The week before a review or adjust_week changed it. */
+interface Earlier {
+  sessions: PlanViewSession[]
+  /** A review made the running of this week shorter. */
+  reduced: boolean
+  afterPain: boolean
+}
+
+function earlierPlan(data: Record<string, any>, week: PlanViewWeek): Earlier {
+  const review = (data.reviews as Record<string, StoredReview> | undefined)?.[week.week - 1]
+  const applied = review?.status === 'applied' ? review.changes : []
+  const first = new Map<string, SessionValues>([
+    ...Object.entries((data.adjusted ?? {}) as Record<string, SessionValues>),
+    ...applied.map((c) => [c.sessionId, c.before] as const),
+  ])
+  const size = (v: { type: string; distanceKm?: number; durationMin?: number }) => (v.type === 'run' ? (v.distanceKm ?? v.durationMin ?? 0) : 0)
+  const now = new Map(week.sessions.map((s) => [s.id, s]))
+  return {
+    sessions: week.sessions.map((s) => {
+      const v = first.get(s.id)
+      return v
+        ? { ...s, type: v.type, description: v.description, distanceKm: v.distanceKm, durationMin: v.durationMin, intensity: v.intensity }
+        : s
+    }),
+    reduced: applied.some((c) => now.has(c.sessionId) && size(now.get(c.sessionId)!) < size(c.before)),
+    afterPain: review?.feel === 'pain' && applied.length > 0,
+  }
+}
+
+/** True if the plan starts in the middle of this week, so that some of its sessions are not there. */
+function isShortWeek(data: Record<string, any>, week: PlanViewWeek): boolean {
+  const at = locateSession(data, week.sessions[0].id)
+  return !!at && data.schedule[at.week].sessions.length > week.sessions.length
+}
+
 interface VolumeCut {
   factor: number
   reason: string
 }
 
 function suggestChanges(
+  data: Record<string, any>,
   week: PlanViewWeek,
   next: PlanViewWeek,
   isLastWeek: boolean,
@@ -309,16 +356,40 @@ function suggestChanges(
   feel: Feel | undefined,
 ): PlanChange[] {
   const pain = feel === 'pain'
+  const earlier = earlierPlan(data, week)
+  const minFactor = earlier.reduced ? RULES.minFactorAfterCut : RULES.minFactor
+  const runs = runsOf(week)
+  const nextRuns = runsOf(next).filter((s) => !isRace(s))
   const actual = weekRuns(week, workouts)
-  const unit = commonUnit([...runsOf(week), ...runsOf(next)], actual)
-  const planned = sum(runsOf(week).map((s) => plannedIn(s, unit)))
-  const nextPlanned = sum(runsOf(next).map((s) => plannedIn(s, unit)))
+  let unit = commonUnit([...runs, ...nextRuns], actual)
+  const total = (sessions: PlanViewSession[]) => sum(sessions.map((s) => plannedIn(s, unit)))
+  // A run of today is not missed yet.
+  let real = sum(actual.map((w) => doneIn(w, unit)))
+  let done = real + total(runs.filter((s) => s.status === 'today'))
+  if (earlier.reduced && unit === 'runs') {
+    // The log has no common unit. Each run that the user did counts as planned, so that the next step has a base.
+    const share = Math.min(done / Math.max(runs.length, 1), 1)
+    unit = commonUnit([...runs, ...nextRuns], [])
+    done = real = Math.round(total(runs) * share * 10) / 10
+  }
+  const planned = total(runs)
+  const nextPlanned = total(nextRuns)
   const hasRace = next.sessions.some(isRace)
   const lighter = hasRace || nextPlanned <= planned * RULES.lighter
   const taper = hasRace || (isLastWeek && lighter)
 
-  const ease = pain || (feel === 'hard' && !taper) ? hardSessionsToEase(next, pain) : new Set<string>()
-  const long = longRunLimit(week, next, workouts, today)
+  const ease =
+    pain || earlier.afterPain
+      ? new Set(next.sessions.filter((s) => canChange(s) && (pain ? strains(s) : isHard(s) && !isRace(s))).map((s) => s.id))
+      : feel === 'hard' && !taper
+        ? hardSessionsToEase(next)
+        : new Set<string>()
+  const easeReason = pain
+    ? 'You reported pain, so this session is lighter until the pain is gone.'
+    : earlier.afterPain
+      ? `Week ${week.week} was easier because of pain. The distance comes back first, and the hard sessions later.`
+      : `Week ${week.week} felt hard, so this session is easier.`
+  const long = longRunLimit(week, next, earlier, workouts, today)
   /** A run that stays as it is, because its text and its distance belong together. */
   const isFixed = (s: PlanViewSession) =>
     !canChange(s) ||
@@ -329,46 +400,66 @@ function suggestChanges(
   return next.sessions.flatMap((s): PlanChange[] => {
     if (!canChange(s)) return []
     const before = sessionValues(s)
-    const change = s.type === 'run' ? changedRun(s, before) : ease.has(s.id) ? easierSession(before, pain, week.week) : null
+    const change = s.type === 'run' ? changedRun(s, before) : ease.has(s.id) ? easierSession(before, pain, easeReason) : null
     if (!change || sameValues(before, change.after)) return []
     return [{ sessionId: s.id, day: s.day, date: s.date, before, ...change }]
   })
 
   function volumeCut(): VolumeCut | null {
-    if (pain) return { factor: RULES.painFactor, reason: '' }
-    if (lighter || !planned) return null
-
-    // A run of today is not missed yet.
-    const pending = sum(runsOf(week).filter((s) => s.status === 'today').map((s) => plannedIn(s, unit)))
-    const real = sum(actual.map((w) => doneIn(w, unit)))
-    const done = real + pending
+    if (pain) {
+      const again = earlier.reduced && nextPlanned ? done / nextPlanned : 1
+      return { factor: Math.max(Math.min(RULES.painFactor, again), minFactor), reason: '' }
+    }
+    const short = isShortWeek(data, week)
+    if (!nextPlanned || (!planned && !earlier.reduced)) return null
     const targets: { target: number; reason: string }[] = []
 
-    const missed = runsOf(week).filter((s) => s.status === 'missed')
-    const oneEasyMiss = missed.length === 1 && !isHard(missed[0]) && missed[0].id !== longRun(week)?.id
-    const expected = planned - (oneEasyMiss ? plannedIn(missed[0], unit)! : 0)
-    if (done < expected * RULES.lowShare) {
-      const weekBefore = runsBetween(workouts, addDays(week.startDate, -7), addDays(week.startDate, -1))
-      const doneBefore = sum(weekBefore.map((w) => doneIn(w, unit)))
-      const amount = unit === 'runs' ? `did ${real} of ${plural(planned, 'run')}` : `ran ${real} of ${planned} ${unit}`
+    if (earlier.reduced) {
+      const missed = oneEasyMiss(runs)
       targets.push({
-        // One bad week does not remove the fitness of the week before.
-        target: (done + Math.max(done, doneBefore)) / 2,
-        reason: `You ${amount} in week ${week.week}. Weekly volume should rise in small steps from your real level.`,
+        target: (done + (missed ? plannedIn(missed, unit)! : 0)) * RULES.stepUp,
+        reason: `Week ${week.week} was a reduced week. Weekly volume should rise in small steps from your real level.`,
       })
+    } else if (!lighter) {
+      const before = earlier.sessions.filter((s) => s.type === 'run')
+      const full = before.every((s) => plannedIn(s, unit)) ? Math.max(total(before), planned) : planned
+      const missed = oneEasyMiss(before)
+      if (done < (full - (missed ? plannedIn(missed, unit)! : 0)) * RULES.lowShare) {
+        // The first week of a plan can be short, so there the done share of the next week counts.
+        const base = short ? (nextPlanned * done) / full : done
+        const weekBefore = runsBetween(workouts, addDays(week.startDate, -7), addDays(week.startDate, -1))
+        const doneBefore = sum(weekBefore.map((w) => doneIn(w, unit)))
+        const amount =
+          full > planned
+            ? `did ${real} ${unit} of running in week ${week.week}, and the plan before the changes had ${full} ${unit}`
+            : unit === 'runs'
+              ? `did ${real} of ${plural(planned, 'run')} in week ${week.week}`
+              : `ran ${real} of ${planned} ${unit} in week ${week.week}`
+        targets.push({
+          // One bad week does not remove the fitness of the week before.
+          target: (base + Math.max(base, doneBefore)) / 2,
+          reason: `You ${amount}. Weekly volume should rise in small steps from your real level.`,
+        })
+      }
     }
-    if (feel === 'hard') {
+    if (feel === 'hard' && !lighter) {
       targets.push({
-        target: done * RULES.hardFactor,
+        target: (short ? nextPlanned * Math.min(done / planned, 1) : done) * RULES.hardFactor,
         reason: `Week ${week.week} felt hard. A higher effort than usual is a sign to hold or reduce the volume.`,
       })
     }
     const lowest = targets.sort((a, b) => a.target - b.target)[0]
-    if (!lowest || lowest.target >= nextPlanned * RULES.minCut) return null
-    const free = sum(runsOf(next).filter((s) => !isFixed(s)).map((s) => plannedIn(s, unit)))
+    if (!lowest || lowest.target >= nextPlanned * (earlier.reduced ? 1 : RULES.minCut)) return null
+    const free = total(nextRuns.filter((s) => !isFixed(s)))
     if (!free) return null
     const factor = (lowest.target - (nextPlanned - free)) / free
-    return { factor: Math.min(Math.max(factor, RULES.minFactor), 1), reason: lowest.reason }
+    return { factor: Math.min(Math.max(factor, minFactor), 1), reason: lowest.reason }
+  }
+
+  /** The missed or skipped run, if it is the only one and not a hard or long run. */
+  function oneEasyMiss(planBefore: PlanViewSession[]): PlanViewSession | null {
+    const missed = planBefore.filter((s) => s.status === 'missed' || s.status === 'rest')
+    return missed.length === 1 && !isHard(missed[0]) && missed[0].id !== longRun(earlier.sessions)?.id ? missed[0] : null
   }
 
   function changedRun(s: PlanViewSession, before: SessionValues): Pick<PlanChange, 'after' | 'reason' | 'source'> | null {
@@ -376,8 +467,9 @@ function suggestChanges(
     const eased = ease.has(s.id)
     if (isFixed(s) && !limit) return null
 
-    const scaled = resize(before, isFixed(s) ? 1 : (cut?.factor ?? 1), Infinity)
-    const amounts = limit ? resize(before, isFixed(s) ? 1 : (cut?.factor ?? 1), limit.max) : scaled
+    const factor = isFixed(s) ? 1 : (cut?.factor ?? 1)
+    const scaled = resize(before, factor, Infinity, minFactor)
+    const amounts = limit ? resize(before, factor, limit.max, minFactor) : scaled
     const shorter = amounts.distanceKm !== before.distanceKm || amounts.durationMin !== before.durationMin
     const limited = amounts.distanceKm !== scaled.distanceKm || amounts.durationMin !== scaled.durationMin
 
@@ -386,18 +478,17 @@ function suggestChanges(
         after: { ...before, ...amounts, ...PAIN_RUN },
         reason: isRace(s)
           ? 'You reported pain. Do not race with pain. If the pain is gone before this day, you can keep the race.'
-          : 'You reported pain. Run only if the pain is gone, and then short and easy.',
+          : 'You reported pain. Run only if the pain is gone, and keep it easy.',
       }
     }
     if (!shorter && !eased) return null
-    const after = { ...before, ...amounts, ...((eased || hasAmounts(before.description)) && easyRun(longRun(next)?.id === s.id)) }
-    if (eased) return { after, reason: oneHardSession(week.week) }
+    const isLong = longRun(next.sessions)?.id === s.id
+    const after = { ...before, ...amounts, ...((eased || hasAmounts(before.description)) && easyRun(isLong)) }
+    if (eased) return { after, reason: easeReason }
     if (limited) return { after, reason: limit!.reason }
     return { after, reason: cut!.reason, source: VOLUME_SOURCE }
   }
 }
-
-const oneHardSession = (week: number) => `Week ${week} felt hard, so next week has at most one hard session.`
 
 const PAIN_RUN = { description: 'Easy run or walk, only without pain. Stop if the pain comes back.', intensity: 'easy' }
 
@@ -406,77 +497,84 @@ const easyRun = (long: boolean) => ({
   intensity: 'easy',
 })
 
-/** All hard sessions with pain. If not, all but one: a race, a hard session that is done, or the first hard run. */
-function hardSessionsToEase(next: PlanViewWeek, pain: boolean): Set<string> {
+/** With pain, a session without an intensity can also be too much. */
+const strains = (s: PlanViewSession) =>
+  s.type === 'hiit' || isHard(s) || (['strength', 'other', 'cycling', 'swim'].includes(s.type) && s.intensity !== 'easy')
+
+/** All hard sessions but one: a race, a hard session that is done, or the first hard run. */
+function hardSessionsToEase(next: PlanViewWeek): Set<string> {
   const hard = next.sessions.filter((s) => s.type !== 'rest' && isHard(s))
   const open = hard.filter(canChange)
-  if (pain) return new Set(open.map((s) => s.id))
   const keep = hard.find((s) => s.status === 'done' || isRace(s)) ?? open.find((s) => s.type === 'run') ?? open[0]
   return new Set(open.filter((s) => s !== keep && !isRace(s)).map((s) => s.id))
 }
 
-/** The longest next long run that is a small step from the recent runs, if the user did not do the last long run. */
+/** The longest next long run that is a small step, if the user did not do the last long run or if a review made it shorter. */
 function longRunLimit(
   week: PlanViewWeek,
   next: PlanViewWeek,
+  earlier: Earlier,
   workouts: Workout[],
   today: string,
 ): { sessionId: string; max: number; reason: string } | null {
-  const last = longRun(week)
-  const session = longRun(next)
-  if (!last || !session || last.status === 'today') return null
-  const unit: Unit | null = session.distanceKm ? 'km' : session.durationMin ? 'min' : null
-  if (!unit) return null
+  const session = longRun(next.sessions)
+  const unit: Unit | null = session?.distanceKm ? 'km' : session?.durationMin ? 'min' : null
+  if (!session || !unit) return null
   const { days, ratio, done } = RULES.longRun
-  const longest = (runs: Workout[]) => Math.max(0, ...runs.map((w) => doneIn(w, unit) ?? 0))
-
-  const target = plannedIn(last, unit)
-  const result = last.status === 'done' ? (unit === 'km' ? last.workout?.distanceKm : last.workout?.durationMin) : undefined
-  const noResult = last.status === 'done' && (!target || !result)
-  if (noResult || (target && longest(weekRuns(week, workouts)) >= target * done)) return null
-
-  const recent = longest(runsBetween(workouts, addDays(today, 1 - days), today))
-  const max = recent && Math.max(recent * ratio, recent + RULES.longRun[unit === 'km' ? 'km' : 'min'])
-  if (max >= plannedIn(session, unit)!) return null
-  return {
-    sessionId: session.id,
-    max,
-    reason: recent
-      ? `You did not do the full long run in week ${week.week}. Your longest run of the last 4 weeks is ${recent} ${unit}, so this one is only a small step from it.`
-      : `You did not do the long run in week ${week.week}, and there is no run in the last 4 weeks.`,
+  // A run without a value in this unit can be the longest one, so then there is no limit.
+  const longest = (runs: Workout[]) => (runs.every((w) => doneIn(w, unit)) ? Math.max(0, ...runs.map((w) => doneIn(w, unit)!)) : null)
+  const limit = (from: number, step: number, reason: string) => {
+    const max = from && Math.max(from * step, from + RULES.longRun[unit === 'km' ? 'km' : 'min'])
+    return max < plannedIn(session, unit)! ? { sessionId: session.id, max, reason } : null
   }
+
+  const thisWeek = longest(weekRuns(week, workouts))
+  if (thisWeek === null) return null
+  if (earlier.reduced) {
+    const pending = runsOf(week).filter((s) => s.status === 'today').map((s) => plannedIn(s, unit) ?? 0)
+    const reason = `Week ${week.week} was a reduced week, so the long run comes back in steps.`
+    return limit(Math.max(thisWeek, ...pending), RULES.stepUp, reason)
+  }
+
+  const last = longRun(earlier.sessions)
+  if (!last || last.status === 'today') return null
+  const target = plannedIn(last, unit)
+  if (target ? thisWeek >= target * done : last.status === 'done') return null
+  const recent = longest(runsBetween(workouts, addDays(today, 1 - days), today))
+  if (recent === null) return null
+  return limit(
+    recent,
+    ratio,
+    recent
+      ? `You did not do the full long run in week ${week.week}. Your longest run of the last 4 weeks is ${recent} ${unit}, so this long run is shorter than planned.`
+      : `You did not do the long run in week ${week.week}, and the log has no run in the last 4 weeks.`,
+  )
 }
 
-/** Smaller amounts, never larger. The time follows the distance, so the pace stays the same. */
-function resize(v: SessionValues, factor: number, max: number): Pick<SessionValues, 'distanceKm' | 'durationMin'> {
+/** Smaller amounts, never larger, and never a faster pace. */
+function resize(v: SessionValues, factor: number, max: number, minFactor: number): Pick<SessionValues, 'distanceKm' | 'durationMin'> {
   const { distanceKm, durationMin } = v
   const size = (from: number, min: number, round: (n: number) => number, step: number) => {
     const scaled = factor < 1 ? round(Math.max(from * factor, Math.min(from, min))) : from
-    const limited = scaled > max ? Math.max(Math.floor(max / step) * step, round(from * RULES.minFactor)) : scaled
+    const limited = scaled > max ? Math.max(Math.floor(max / step) * step, round(from * minFactor)) : scaled
     return Math.min(from, limited)
   }
   if (distanceKm) {
     const km = size(distanceKm, RULES.minKm, roundKm, 0.5)
     if (km === distanceKm) return { distanceKm, durationMin }
-    return { distanceKm: km, durationMin: durationMin && Math.min(durationMin, roundMin((durationMin * km) / distanceKm) || 5) }
+    return { distanceKm: km, durationMin: durationMin && Math.min(durationMin, minutesFor(v, km)) }
   }
   return { distanceKm, durationMin: durationMin && size(durationMin, RULES.minMin, roundMin, 5) }
 }
 
-/** An easier form of a hard session that is not a run. */
-function easierSession(before: SessionValues, pain: boolean, week: number): Pick<PlanChange, 'after' | 'reason'> {
-  const reason = pain ? 'You reported pain, so there is no hard session until the pain is gone.' : oneHardSession(week)
+/** An easier form of a session that is not a run. */
+function easierSession(before: SessionValues, pain: boolean, reason: string): Pick<PlanChange, 'after' | 'reason'> {
   if (before.type === 'strength') {
     const limit = 'Stop each set when 3 more repetitions are possible.'
-    const text = before.description.replace(/[.\s]*$/, '.')
-    return {
-      after: {
-        ...before,
-        intensity: pain ? 'easy' : 'moderate',
-        description: `${text} ${pain ? `${limit} Leave out each exercise that hurts.` : limit}`,
-      },
-      reason,
-    }
+    const description = pain
+      ? `Light strength session. Leave out each exercise that hurts. ${limit}`
+      : `${before.description.replace(/[.\s]*$/, '.')} ${limit}`
+    return { after: { ...before, intensity: pain ? 'easy' : 'moderate', description }, reason }
   }
   const easy = { cycling: 'ride', swim: 'swim', walk: 'walk' }[before.type]
   if (!easy) return { after: { ...REST }, reason: `${reason} This day is a rest day.` }

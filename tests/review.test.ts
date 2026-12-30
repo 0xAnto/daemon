@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from 'bun:test'
-import { hasAmounts } from '../skills/fitness/src/domain/plan-change'
+import { applyChanges, hasAmounts, weekAdjustment, type SessionValues } from '../skills/fitness/src/domain/plan-change'
+import { planView } from '../skills/fitness/src/domain/plan-view'
 import { currentReview, weekReview, type Feel, type WeekReview } from '../skills/fitness/src/domain/review'
 import type { Workout } from '../skills/fitness/src/domain/workout'
 import { testDb } from './fixtures/db'
@@ -61,6 +62,15 @@ describe('suggested changes', () => {
   const race = [run('Tuesday', 'Easy run', 5), run('Thursday', 'Tempo run', 7, 'hard'), run('Sunday', '10K race', 10, 'hard')]
   const twoHard = [run('Tuesday', 'Hill intervals', 6, 'hard'), lift('Wednesday', 'hard'), run('Thursday', 'Tempo run', 7, 'hard'), run('Sunday', 'Long run', 11)]
 
+  // The word "race" in a training run does not make a race week.
+  const raceWords = [run('Tuesday', 'Easy run in race-day shoes', 5), run('Thursday', 'Tempo run', 7, 'hard'), run('Sunday', 'Long run, practice race nutrition', 12)]
+  const mixed: Session[] = [
+    { day: 'Monday', type: 'hiit', description: 'Box jumps and burpees', duration_min: 30 },
+    { day: 'Tuesday', type: 'strength', description: 'Heavy squats 5x5', duration_min: 45 },
+    { day: 'Wednesday', type: 'other', description: 'Football match', duration_min: 90, intensity: 'moderate' },
+    { day: 'Thursday', type: 'strength', description: 'Light mobility and core', duration_min: 20, intensity: 'easy' },
+    { day: 'Friday', type: 'walk', description: 'Walk', duration_min: 30 },
+  ]
   type Case = [name: string, workouts: Workout[], feel: Feel | undefined, next: Session[], expected: ReturnType<typeof changesOf>]
   const cases: Case[] = [
     ['everything done', allDone, undefined, week2, []],
@@ -113,6 +123,20 @@ describe('suggested changes', () => {
       taper,
       [['2-0', 'run', 3, 'easy'], ['2-1', 'run', 3, 'easy'], ['2-2', 'run', 3, 'easy']],
     ],
+    [
+      'pain: HIIT and other sport stop, and strength that is not easy becomes light',
+      allDone,
+      'pain',
+      mixed,
+      [['2-0', 'rest', null, 'rest'], ['2-1', 'strength', null, 'easy'], ['2-2', 'rest', null, 'rest']],
+    ],
+    [
+      'a hard week before training runs that name a race',
+      allDone,
+      'hard',
+      raceWords,
+      [['2-0', 'run', 3.5, 'easy'], ['2-1', 'run', 5, 'hard'], ['2-2', 'run', 8.5, 'easy']],
+    ],
   ]
   for (const [name, workouts, feel, next, expected] of cases) {
     test(name, () => {
@@ -120,6 +144,48 @@ describe('suggested changes', () => {
       expect(changesOf(review)).toEqual(expected)
     })
   }
+
+  test.each([
+    ['10K race', true],
+    ['Race day: 10 km', true],
+    ['Tune-up race in the park', true],
+    ['5 km time trial', true],
+    ['Long run on the race course', false],
+    ['Shakeout before the race', false],
+    ['Practice race start', false],
+  ])('a hard week changes "%s" only if it is training', (description, isRace) => {
+    const next = [run('Tuesday', 'Easy run', 5), run('Sunday', description, 14, 'hard')]
+    expect(changesOf(weekReview(planRow(week1, next), allDone, '2026-03-09', 'UTC', 1, 'hard')).length === 0).toBe(isRace)
+  })
+
+  test('a plan that starts in the middle of a week: a hard first week does not halve week 2', () => {
+    const row = planRow(week1, week2)
+    row.data.start_date = '2026-03-06' // Friday, so only the strength session and the long run are left
+    const review = weekReview(row, [lifted, longDone], '2026-03-09', 'UTC', 1, 'hard')
+    // 80% of the 24 km of week 2.
+    expect(changesOf(review)).toEqual([['2-0', 'run', 4, 'easy'], ['2-1', 'run', 5.5, 'hard'], ['2-3', 'run', 9.5, 'easy']])
+  })
+
+  test('there is no limit for the long run if a recent run has no distance', () => {
+    const minutesOnly = [easyDone, tempoDone].map((w) => ({ ...w, distance_km: undefined }))
+    const next = [run('Sunday', 'Long run', 12)]
+    const review = weekReview(planRow([week1[0], week1[1], week1[3]], next), minutesOnly, '2026-03-09', 'UTC', 1)!
+    expect(review.changes.map((c) => c.reason).join()).not.toContain('long run')
+  })
+
+  test('the reason for a shorter long run is true when the step is still large', () => {
+    const next = [run('Tuesday', 'Easy run', 5), run('Sunday', 'Long run', 18)]
+    const shortRuns = [ran('2026-03-03', 7), ran('2026-03-05', 7), ran('2026-03-07', 4)]
+    const [long] = weekReview(planRow(week1, next), shortRuns, '2026-03-09', 'UTC', 1)!.changes
+    expect(long.after.distanceKm).toBe(9)
+    expect(long.reason).toBe('You did not do the full long run in week 1. Your longest run of the last 4 weeks is 7 km, so this long run is shorter than planned.')
+  })
+
+  test('a shorter run never asks for a faster pace', () => {
+    const next = [{ ...run('Tuesday', 'Easy run', 5), duration_min: 32 }, run('Sunday', 'Long run', 19)]
+    const [easy] = weekReview(planRow(week1, next), allDone, '2026-03-09', 'UTC', 1, 'hard')!.changes
+    expect(easy.after).toMatchObject({ distanceKm: 3.5, durationMin: 25 })
+  })
 
   test('one missed easy run changes nothing, also if it is a third of the week', () => {
     const threeEasy = ['Tuesday', 'Thursday', 'Saturday'].map((day) => run(day, 'Easy run', 5))
@@ -150,18 +216,94 @@ describe('suggested changes', () => {
   })
 
   test('pain gives safety advice first, with the claim about the knee from its source', () => {
-    const { notes, changes } = weekReview(planRow(week1, race), allDone, '2026-03-09', 'UTC', 1, 'pain')!
+    const { notes, changes } = weekReview(planRow(week1, race), [easyDone, tempoDone, lifted], '2026-03-08', 'UTC', 1, 'pain')!
     expect(notes[0].text).toContain('See a doctor or a physiotherapist if the pain continues')
+    expect(notes.map((n) => n.text).join()).not.toContain('Log it first')
     expect(notes[1]).toMatchObject({ text: expect.stringContaining('painful knee'), source: { url: 'https://www.nhs.uk/symptoms/knee-pain/' } })
     expect(changes.some((c) => c.after.intensity === 'hard')).toBe(false)
     expect(changes.at(-1)!.after.description).toContain('only without pain')
   })
 })
 
+describe('weeks after a change of the plan', () => {
+  const kms = [25, 26, 28, 30, 31, 32]
+  /** Week 1 has 25 km: 5 easy, 7.5 tempo, 12.5 long. */
+  const weeks = kms.map((km) => [
+    run('Tuesday', 'Easy run', km * 0.2),
+    run('Thursday', 'Tempo run', km * 0.3, 'hard'),
+    run('Sunday', 'Long run', km * 0.5),
+  ])
+  const dateOf = (week: number, day: number) => new Date(Date.UTC(2026, 2, 2 + (week - 1) * 7 + day)).toISOString().slice(0, 10)
+
+  /** The user does each session of each week, and applies each review. Gives the running of each week, and its hard runs. */
+  function live(feels: Feel[], startOf2: (data: any) => any = (data) => data) {
+    const row = { ...planRow(...weeks) } as { id: string; createdAt: Date; data: any }
+    const workouts: Workout[] = []
+    const result: { km: number; long: number; hard: number }[] = []
+    for (let week = 1; week <= feels.length + 1; week++) {
+      const { sessions } = planView(row, workouts, dateOf(week, 0), 'UTC').schedule[week - 1]
+      const distances = sessions.map((s) => s.distanceKm ?? 0)
+      result.push({
+        km: distances.reduce((a, b) => a + b, 0),
+        long: Math.max(...distances),
+        hard: sessions.filter((s) => s.intensity === 'hard').length,
+      })
+      for (const s of sessions) if (s.type === 'run') workouts.push(ran(s.date, s.distanceKm!))
+      const feel = feels[week - 1]
+      const review = weekReview(row, workouts, dateOf(week + 1, 0), 'UTC', week, feel)
+      if (!review || !feel) continue
+      row.data = applyChanges(row.data, review.changes.map((c) => ({ sessionId: c.sessionId, values: c.after })))
+      if (review.changes.length) row.data.reviews = { ...row.data.reviews, [week]: { status: 'applied', feel, decided_at: '', changes: review.changes } }
+      if (week === 1) row.data = startOf2(row.data)
+    }
+    return result
+  }
+
+  test.each<[string, Feel[]]>([
+    ['pain', ['pain', 'right', 'right', 'right', 'right']],
+    ['a hard week', ['hard', 'right', 'right', 'right', 'right']],
+  ])('after %s the running comes back in steps up to the plan', (_, feels) => {
+    const result = live(feels)
+    expect(result[1].km).toBeLessThan(result[0].km)
+    for (let i = 2; i < result.length; i++) {
+      expect(result[i].km).toBeGreaterThan(result[i - 1].km)
+      expect(result[i].km).toBeLessThanOrEqual(result[i - 1].km * 1.3)
+      expect(result[i].long).toBeLessThanOrEqual(Math.max(result[i - 1].long * 1.3, result[i - 1].long + 1))
+    }
+    expect(result.at(-1)!.km).toBeGreaterThan(kms[5] * 0.85)
+  })
+
+  test('after pain, the hard runs come back one week later than the distance', () => {
+    expect(live(['pain', 'right', 'right']).map((w) => w.hard)).toEqual([1, 0, 0, 1])
+  })
+
+  test('pain again does not add running', () => {
+    const [, second, third] = live(['pain', 'pain'])
+    expect(third.km).toBeLessThanOrEqual(second.km + 0.5) // the runs are rounded to 0.5 km
+  })
+
+  test('a week that adjust_week made much shorter is not a base for the full next week', () => {
+    const view = planView(planRow(...weeks), [], '2026-03-09', 'UTC')
+    const skipTwo = { week: 2, reason: 'No time', changes: [
+      { session_id: '2-1', from_day: 'Thursday', type: 'rest' },
+      { session_id: '2-2', from_day: 'Sunday', type: 'rest' },
+    ] }
+    const adjustment = weekAdjustment(view, skipTwo) as { changes: { sessionId: string; before: SessionValues; after: SessionValues }[] }
+    const adjusted = (data: any) => ({
+      ...applyChanges(data, adjustment.changes.map((c) => ({ sessionId: c.sessionId, values: c.after }))),
+      adjusted: Object.fromEntries(adjustment.changes.map((c) => [c.sessionId, c.before])),
+    })
+    const [first, second, third, fourth] = live(['right', 'right', 'right'], adjusted)
+    expect([first.km, second.km]).toEqual([25, 5.2])
+    expect(third.km).toBeLessThan(17) // the mean of 5.2 km and 25 km
+    expect(fourth.km).toBeGreaterThan(third.km)
+  })
+})
+
 describe('descriptions', () => {
   test('a text with distances, times, or repeats is different from a text with an effort number', () => {
-    const fixed = ['Tempo: 1.5 km easy, 3 km at 5:40/km', '4x400 m', 'Run for thirty minutes', 'Slower than 10K pace']
-    const free = ['Easy run in zone 2', 'Tempo run at RPE 7-8', 'Easy run, 70% effort', 'Long run on one hill']
+    const fixed = ['Tempo: 1.5 km easy, 3 km at 5:40/km', '4x400 m', 'Run for thirty minutes', 'Slower than 10K pace', 'Easy run, zone 2 - 45 min', 'Long run, RPE 4 - 12 km', 'Easy run for an hour', 'Warm up for a mile']
+    const free = ['Easy run in zone 2', 'Tempo run at RPE 7-8', 'Easy run, 70% effort', 'Long run on one hill', 'Easy run, zone 2 - 3', 'Easy run at 60-70%']
     expect(fixed.map(hasAmounts)).toEqual(fixed.map(() => true))
     expect(free.map(hasAmounts)).toEqual(free.map(() => false))
   })
@@ -204,9 +346,15 @@ describe('review of a week', () => {
     ]
     const review = weekReview(row, workouts, '2026-03-16', 'UTC', 1)!
     expect(review.facts).toEqual({ sessionsDone: 3, sessionsPlanned: 4, plannedKm: 21, doneKm: 18, plannedMin: 45, doneMin: 153, avgHr: 146 })
-    expect(review.headline).toBe('You did 3 of 4 sessions and 18 of 21 km.')
+    expect(review.headline).toBe('You did 3 of 4 sessions and ran 18 of 21 km.')
     expect(review.sessions[1]).toMatchObject({ id: '1-1', status: 'missed', planned: { distanceKm: 6 } })
     expect(weekReview(row, workouts, '2026-03-16', 'UTC', 2)!.previous).toEqual(review.facts)
+  })
+
+  test('the headline compares only running with running', () => {
+    const week = [run('Tuesday', 'Easy run', 5), run('Sunday', 'Long run', 10), { day: 'Friday', type: 'cycling', description: 'Ride', duration_min: 60 }]
+    const ride: Workout = { id: 'ride', type: 'cycling', date: '2026-03-06', distance_km: 25, duration_min: 60 }
+    expect(weekReview(planRow(week), [easyDone, ride, longDone], '2026-03-09', 'UTC', 1)!.headline).toBe('You did 3 of 3 sessions and ran 15 of 15 km.')
   })
 
   test('the last week has a review without a next week', () => {
@@ -325,7 +473,9 @@ describe('decisions and adjust_week', () => {
 
   test('adjust_week waits for approval, and the preview is equal to the saved plan', async () => {
     const { approval } = await propose(adjustment([skip, shorter]))
-    expect(approval!.summary).toContain('Sunday 2026-03-15: run, 12 km, easy ("Long run") becomes run, 8 km, easy ("Long run")')
+    expect(approval!.summary).toBe(
+      'Change week 2 of "10K". Thursday 12 March: run, 7 km, hard → rest ("Rest day"). Sunday 15 March: run, 12 km, easy → run, 8 km, easy.',
+    )
     expect((await nextWeek())[3].distance_km).toBe(12)
 
     const { body: preview } = await send('GET', `approvals/${approval!.id}/plan?timezone=UTC`)
@@ -333,11 +483,45 @@ describe('decisions and adjust_week', () => {
     expect(preview.changes.map((c: any) => [c.sessionId, c.after.type, c.after.distanceKm])).toEqual([['2-1', 'rest', undefined], ['2-3', 'run', 8]])
     expect(preview.current.schedule[1].load.plannedKm).toBe(24)
 
-    expect((await approve(approval!.id)).body.approval.status).toBe('approved')
+    const resolved = (await approve(approval!.id)).body
+    expect(resolved.approval.status).toBe('approved')
+    expect(resolved.message).toBe('Approved. Week 2 changed: Thursday 12 March: run, 7 km, hard → rest. Sunday 15 March: run, 12 km, easy → run, 8 km, easy.')
     const { schedule } = (await send('GET', 'fitness/plan?timezone=UTC')).body.plan
     expect(preview.proposed.schedule).toEqual(schedule)
     expect(schedule[1].load.plannedKm).toBe(13)
     expect(await nextWeek()).toHaveLength(4)
+  })
+
+  test('each different effect gives a different approval text', async () => {
+    const texts = []
+    for (const change of [{}, { duration_min: 60 }, { description: 'Flat run' }, { description: 'Hilly run' }, { intensity: 'moderate', description: 'Flat run' }]) {
+      texts.push((await propose(adjustment([{ ...shorter, ...change }]))).approval!.summary)
+    }
+    expect(new Set(texts).size).toBe(texts.length)
+  })
+
+  test('get_week_review gives the coach the version for the feeling, and compares running with running', async () => {
+    api.reply(completed([functionCall('get_week_review', { feel: 'pain' })]), completed([message('Rest first.')]))
+    await sendChat(crypto.randomUUID(), 'My knee hurts')
+    const result = JSON.parse(api.requests.at(-1)!.input.at(-1).output)
+    expect(result).toMatchObject({ week: 1, feel: 'pain', notes: [expect.stringContaining('See a doctor'), expect.any(String), expect.any(String)] })
+    expect(result.suggested_changes.length).toBeGreaterThan(0)
+
+    setSystemTime(new Date('2026-03-15T09:00:00Z'))
+    api.reply(completed([functionCall('get_week_review', {})]), completed([message('Good.')]))
+    await sendChat(crypto.randomUUID(), 'Review my week')
+    expect(JSON.parse(api.requests.at(-1)!.input.at(-1).output).week_before).toBe('You did 4 of 4 sessions and ran 21 of 21 km.')
+  })
+
+  test('adjust_week keeps the first values, so that the next review knows the plan', async () => {
+    const { approval } = await propose(adjustment([shorter]))
+    await approve(approval!.id)
+    const again = await propose(adjustment([{ ...shorter, distance_km: 6 }]))
+    await approve(again.approval!.id)
+    setSystemTime(new Date('2026-03-16T09:00:00Z'))
+    await insert('workout', { type: 'run', date: '2026-03-10', distance_km: 5 })
+    await insert('workout', { type: 'run', date: '2026-03-15', distance_km: 6 })
+    expect((await getReview()).changes.map((c) => c.reason).join()).toContain('had 24 km')
   })
 
   test('an approval of an old state does not run', async () => {
@@ -359,6 +543,7 @@ describe('decisions and adjust_week', () => {
       [adjustment([{ ...skip, from_day: 'Monday' }]), '2-1 Thursday run'],
       [adjustment([shorter]), 'has numbers'],
       [adjustment([{ ...shorter, description: 'Easy 10 km' }]), 'does not agree'],
+      [adjustment([{ ...shorter, duration_min: 45, description: 'Easy run for an hour' }]), 'does not agree'],
       [adjustment([{ session_id: '2-3', from_day: 'Sunday', distance_km: 12 }]), 'no effect'],
     ]
     for (const [args, reason] of bad) {

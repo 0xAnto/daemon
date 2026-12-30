@@ -2,7 +2,7 @@ import { getSql, type Sql } from '@daemon/db'
 import { activePlan, loadPlans, loadWorkouts, lockActivePlan } from './data'
 import { dateIn } from './domain/dates'
 import type { PlanRow } from './domain/plan'
-import { applyChanges, weekAdjustment, type AdjustInput, type PlanChange } from './domain/plan-change'
+import { applyAdjustment, applyChanges, weekAdjustment, type AdjustInput, type PlanChange } from './domain/plan-change'
 import { planView, type PlanView } from './domain/plan-view'
 import { canRestore, currentReview, weekReview, type Feel, type StoredReview, type WeekReview } from './domain/review'
 import type { Workout } from './domain/workout'
@@ -105,9 +105,6 @@ export async function undoReview(userId: string, timezone: string, { planId, wee
   })
 }
 
-const adjusted = (data: Record<string, any>, changes: PlanChange[]) =>
-  applyChanges(data, changes.map((c) => ({ sessionId: c.sessionId, values: c.after })))
-
 /** The changes that adjust_week would make now, and the active plan without and with them. */
 async function proposeAdjustment(userId: string, timezone: string, input: AdjustInput) {
   const [plans, workouts] = await Promise.all([loadPlans(userId), loadWorkouts(userId, timezone)])
@@ -130,7 +127,7 @@ export async function previewAdjustment(userId: string, timezone: string, input:
   const { row, changes } = result
   const workouts = await loadWorkouts(userId, timezone)
   const view = (data: Record<string, any>) => planView({ ...row, data }, workouts, dateIn(timezone), timezone, { readOnly: true })
-  return { week: input.week, reason: input.reason, changes, current: view(row.data), proposed: view(adjusted(row.data, changes)) }
+  return { week: input.week, reason: input.reason, changes, current: view(row.data), proposed: view(applyAdjustment(row.data, changes)) }
 }
 
 export async function adjustWeek(userId: string, timezone: string, input: AdjustInput): Promise<{ changes: PlanChange[] } | Failure> {
@@ -139,7 +136,7 @@ export async function adjustWeek(userId: string, timezone: string, input: Adjust
     const adjustment = weekAdjustment(planView(row, workouts, today, timezone, { readOnly: true }), input)
     if ('error' in adjustment) return adjustment
     changes = adjustment.changes
-    return { data: adjusted(row.data, changes) }
+    return { data: applyAdjustment(row.data, changes) }
   })
   return 'error' in result ? result : { changes }
 }

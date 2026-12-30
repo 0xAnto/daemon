@@ -4,8 +4,14 @@ import { SESSION_TYPES } from '../domain/plan'
 import { amountLine, type AdjustInput, type PlanChange } from '../domain/plan-change'
 import { adjustWeek, adjustmentChanges } from '../review-store'
 
-const changeLine = ({ day, date, before, after }: PlanChange) =>
-  `${day} ${date}: ${amountLine(before)} ("${before.description}") becomes ${amountLine(after)} ("${after.description}")`
+const changeLine = ({ day, date, before, after }: PlanChange) => {
+  const shortDate = new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+  return `${day} ${shortDate}: ${amountLine(before)} → ${amountLine(after)}`
+}
+
+/** The approval compares this text, so it must have each value that the call changes. */
+const approvalLine = (c: PlanChange) =>
+  `${changeLine(c)}${c.after.description === c.before.description ? '' : ` ("${c.after.description}")`}.`
 
 export const adjustWeekTool: ToolDefinition = {
   name: 'adjust_week',
@@ -40,12 +46,12 @@ export const adjustWeekTool: ToolDefinition = {
   requiresApproval: async (params: unknown, ctx) => {
     const input = params as AdjustInput
     const result = await adjustmentChanges(ctx.userId, ctx.timezone, input)
-    return result && `Change week ${input.week} of "${result.planName}". ${result.changes.map(changeLine).join('; ')}.`
+    return result && `Change week ${input.week} of "${result.planName}". ${result.changes.map(approvalLine).join(' ')}`
   },
   execute: async (params: unknown, ctx) => {
     const input = params as AdjustInput
     const result = await adjustWeek(ctx.userId, ctx.timezone, input)
     if ('error' in result) return { success: false, message: result.error }
-    return { success: true, message: `Changed week ${input.week}. ${result.changes.map(changeLine).join('; ')}.` }
+    return { success: true, message: `Week ${input.week} changed: ${result.changes.map((c) => `${changeLine(c)}.`).join(' ')}` }
   },
 }
