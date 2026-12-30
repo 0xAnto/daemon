@@ -5,12 +5,13 @@ import { Logo } from '@/components/logo'
 import { MoveItems, canComplete } from '@/components/plan/move-items'
 import { askAbout } from '@/components/plan/week-board'
 import { Effort, Status, TypeIcon, actualResult } from '@/components/session-parts'
+import { Splits } from '@/components/splits'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { capitalize, formatDay, formatMinutes, formatNumber } from '@/lib/format'
+import { capitalize, formatDay, formatHeartRate, formatMinutes, formatNumber } from '@/lib/format'
 import { isCardio, sessionSteps, sessionTitle } from '@/lib/plan'
 import { completeSession } from '@/lib/plan-actions'
 import { useReturnFocus } from '@/lib/use-return-focus'
@@ -69,6 +70,12 @@ export function SessionDialog({ plan, session, isCompleting, onClose }: SessionD
                     </li>
                   ))}
                 </ul>
+              </section>
+            )}
+            {actual?.splits && actual.splits.length > 1 && (
+              <section className="grid gap-1.5">
+                <h3 className="font-medium">Splits</h3>
+                <Splits splits={actual.splits} />
               </section>
             )}
             {session.description && (
@@ -137,6 +144,12 @@ function Targets({ session }: { session: PlanSession }) {
     { label: 'Distance', planned: km(distanceKm), done: km(actual?.distanceKm) },
     { label: 'Time', planned: durationMin && formatMinutes(durationMin), done: actual?.durationMin && formatMinutes(actual.durationMin) },
     { label: 'Pace', planned: undefined, done: actual?.pace },
+    {
+      label: 'Heart rate',
+      planned: undefined,
+      done: actual?.avgHr && [formatHeartRate(actual.avgHr), actual.maxHr && `highest ${Math.round(actual.maxHr)}`].filter(Boolean).join(', '),
+    },
+    { label: 'Climb', planned: undefined, done: actual?.elevationM && `${formatNumber(actual.elevationM, 0)} m` },
   ].filter((row) => row.planned || row.done)
 
   if (!actual) {

@@ -44,6 +44,18 @@ export function formatMinutes(minutes: number): string {
   return [h > 0 && `${h} h`, (m > 0 || h === 0) && `${m} min`].filter(Boolean).join(' ')
 }
 
+/** "5:30 /km", or "27.3 km/h" for a ride. Old rows have the unit in the value. */
+export function formatPace(pace: string, type: string): string {
+  const perKm = pace.replace(/\s*\/\s*km$/, '')
+  const [min, sec] = perKm.split(':').map(Number)
+  const minutes = min + (sec || 0) / 60
+  return /cycl|bik|ride/i.test(type) && minutes > 0 ? `${formatNumber(60 / minutes)} km/h` : `${perKm} /km`
+}
+
+export function formatHeartRate(bpm: number): string {
+  return `${Math.round(bpm)} bpm`
+}
+
 export function formatNumber(value: number, digits = 1): string {
   return value.toLocaleString(undefined, { maximumFractionDigits: digits })
 }

@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { cn } from 'cn'
-import { capitalize, formatNumber } from '@/lib/format'
+import { capitalize, formatNumber, formatPace } from '@/lib/format'
 import type { PlanSession, SessionStatus } from '@/types'
 
 /** Old workouts have free text as their type. */
@@ -96,8 +96,8 @@ export function DoneOf({ done, planned, unit }: { done: number; planned: number;
   )
 }
 
-export const actualResult = ({ workout }: PlanSession) =>
+export const actualResult = ({ workout, type }: PlanSession) =>
   workout && {
     ...workout,
-    pace: workout.pacePerKm && `${workout.pacePerKm.replace(/\s*\/\s*km$/, '')} /km`,
+    pace: workout.pacePerKm && formatPace(workout.pacePerKm, type),
   }
