@@ -175,14 +175,16 @@ function Decision({ review, onUndo }: { review: WeekReview; onUndo: () => void }
   )
 }
 
-function Facts({ review: { week, facts, previous } }: { review: WeekReview }) {
+function Facts({ review: { week, facts, previous, sessions } }: { review: WeekReview }) {
+  // A ride that was planned in minutes adds real distance, but no planned distance.
+  const isComparable = facts.plannedKm > 0 && sessions.every((s) => !s.actual?.distanceKm === !s.planned.distanceKm || !s.actual)
   const km = (value: number) => formatNumber(value)
   const rows: { label: string; read: (facts: WeekFacts) => string | false; of?: string | false }[] = [
     { label: 'Sessions', read: (f) => `${f.sessionsDone}`, of: `${facts.sessionsPlanned}` },
     {
       label: 'Distance',
       read: (f) => (f.plannedKm > 0 || f.doneKm > 0) && `${km(f.doneKm)} km`,
-      of: facts.plannedKm > 0 && `${km(facts.plannedKm)} km`,
+      of: isComparable && `${km(facts.plannedKm)} km`,
     },
     { label: 'Active time', read: (f) => formatMinutes(f.doneMin) },
     { label: 'Heart rate', read: (f) => Boolean(f.avgHr) && formatHeartRate(f.avgHr!) },
